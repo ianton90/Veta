@@ -28,6 +28,8 @@ mimalloc = "0.1"
 clap = { version = "4.6", features = ["derive"] }
 uds_windows = "1.2"
 embed-resource = "3"
+# Decision 81: distributions and special functions for formulas.
+statrs = { version = "0.19", default-features = false }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

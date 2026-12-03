@@ -22,6 +22,13 @@ pub(crate) trait Function: fmt::Debug + Send + Sync {
     /// Its result for `args`, each an array of `at.rows` values of the
     /// types [`Self::data_type`] was given.
     fn eval(&self, args: &[ArrayRef], at: &Eval) -> Result<ArrayRef>;
+
+    /// Whether it needs every row of the step's input (a total, a running
+    /// value, a rank): then `args` hold every row, and the result is one
+    /// value or a value per row (see [`super::Prepared`]).
+    fn whole_column(&self) -> bool {
+        false
+    }
 }
 
 /// What an expression is evaluated over.
@@ -32,6 +39,8 @@ pub(crate) struct Eval<'a> {
     /// The batch's first row in the step's input, for errors.
     pub(crate) first_row: usize,
     pub(crate) invalid: Invalid,
+    /// The results of whole-column operations.
+    pub(crate) prepared: &'a super::Prepared,
 }
 
 impl Eval<'_> {

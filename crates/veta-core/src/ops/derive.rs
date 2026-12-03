@@ -32,6 +32,18 @@ pub(crate) trait ColumnOp: fmt::Debug + Send + Sync {
         schema: &Arc<Schema>,
         first_row: usize,
     ) -> Result<RecordBatch>;
+
+    /// [`Self::apply`] for a batch read from `input`: for operations that
+    /// also need every row of it (a formula with a total).
+    fn apply_from(
+        &self,
+        _input: &Arc<Node>,
+        batch: &RecordBatch,
+        schema: &Arc<Schema>,
+        first_row: usize,
+    ) -> Result<RecordBatch> {
+        self.apply(batch, schema, first_row)
+    }
 }
 
 impl<T: ColumnOp> Step for T {
@@ -60,7 +72,7 @@ impl<T: ColumnOp> Step for T {
         })
     }
 
-    fn derive(&self, input: &Node, rows: Range<usize>) -> Result<Vec<ArrayRef>> {
+    fn derive(&self, input: &Arc<Node>, rows: Range<usize>) -> Result<Vec<ArrayRef>> {
         // In the input's order, as when planned.
         let mut positions = self
             .reads(input.schema())
@@ -74,7 +86,10 @@ impl<T: ColumnOp> Step for T {
             self.fields(&batch.schema())?,
             batch.schema().metadata().clone(),
         ));
-        Ok(self.apply(&batch, &schema, first_row)?.columns().to_vec())
+        Ok(self
+            .apply_from(input, &batch, &schema, first_row)?
+            .columns()
+            .to_vec())
     }
 }
 

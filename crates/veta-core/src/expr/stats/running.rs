@@ -1,0 +1,325 @@
+//! Running and ranking statistics: a value per row that depends on the
+//! rows before it (`cum_sum`, `diff`, rolling windows) or on all of them
+//! (`rank`), computed over every row of the step's input.
+
+use std::sync::Arc;
+
+use arrow::array::{Array, ArrayRef, Float64Array, Int64Array};
+use arrow::datatypes::DataType;
+use arrow::row::{RowConverter, SortField};
+
+use super::super::math::numbers;
+use super::super::types::{cant_compare, decimals, is_decimal, whole};
+use super::super::{Eval, Function};
+use super::across::Of;
+use crate::error::{Result, invalid};
+
+/// Whether `t` computes as whole numbers.
+fn is_whole_type(t: &DataType) -> bool {
+    !is_decimal(t)
+}
+
+/// A running statistic: sum, product, min, max or count so far.
+#[derive(Debug)]
+pub(super) struct Cum {
+    pub(super) of: Of,
+}
+
+impl Function for Cum {
+    fn name(&self) -> &str {
+        match self.of {
+            Of::Sum => "cum_sum",
+            Of::Product => "cum_prod",
+            Of::Min => "cum_min",
+            Of::Max => "cum_max",
+            _ => "cum_count",
+        }
+    }
+
+    fn data_type(&self, args: &[DataType]) -> Result<DataType> {
+        if self.of == Of::Count {
+            return Ok(DataType::Int64);
+        }
+        numbers(self.name(), args)?;
+        Ok(self.of.data_type(is_whole_type(&args[0])))
+    }
+
+    fn whole_column(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, args: &[ArrayRef], at: &Eval) -> Result<ArrayRef> {
+        let x = &args[0];
+        let result: ArrayRef = match self.data_type(&[x.data_type().clone()])? {
+            DataType::Int64 if self.of == Of::Count => {
+                let mut count = 0;
+                Arc::new(
+                    (0..x.len())
+                        .map(|i| {
+                            count += x.is_valid(i) as i64;
+                            Some(count)
+                        })
+                        .collect::<Int64Array>(),
+                )
+            }
+            DataType::Int64 => {
+                // After an overflow there is no running value.
+                let mut so_far: Option<Option<i64>> = None;
+                let of = self.of;
+                Arc::new(
+                    whole(x)?
+                        .iter()
+                        .map(|v| {
+                            let v = v?;
+                            let next = match so_far {
+                                None => Some(v),
+                                Some(acc) => acc.and_then(|acc| of.of_whole(&[acc, v])),
+                            };
+                            so_far = Some(next);
+                            next
+                        })
+                        .collect::<Int64Array>(),
+                )
+            }
+            _ => {
+                let mut so_far: Option<f64> = None;
+                let of = self.of;
+                Arc::new(
+                    decimals(x)?
+                        .iter()
+                        .map(|v| {
+                            let v = v?;
+                            let next = match so_far {
+                                None => v,
+                                Some(acc) => of.of_decimals(&[acc, v]).unwrap_or(f64::NAN),
+                            };
+                            so_far = Some(next);
+                            Some(next)
+                        })
+                        .collect::<Float64Array>(),
+                )
+            }
+        };
+        at.check(self.name(), args, &result)?;
+        Ok(result)
+    }
+}
+
+/// The difference from, or change since, the value `n` rows before.
+#[derive(Debug)]
+pub(super) struct Diff {
+    pub(super) n: i64,
+    pub(super) pct: bool,
+}
+
+impl Function for Diff {
+    fn name(&self) -> &str {
+        match self.pct {
+            true => "pct_change",
+            false => "diff",
+        }
+    }
+
+    fn data_type(&self, args: &[DataType]) -> Result<DataType> {
+        numbers(self.name(), args)?;
+        Ok(match self.pct || is_decimal(&args[0]) {
+            true => DataType::Float64,
+            false => DataType::Int64,
+        })
+    }
+
+    fn whole_column(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, args: &[ArrayRef], _at: &Eval) -> Result<ArrayRef> {
+        let x = &args[0];
+        let len = x.len() as i64;
+        // The row `n` before row `i`, if there is one.
+        let before = |i: usize| {
+            let j = i as i64 - self.n;
+            (0..len).contains(&j).then_some(j as usize)
+        };
+        Ok(match self.data_type(&[x.data_type().clone()])? {
+            DataType::Int64 => {
+                let x = whole(x)?;
+                let value = |i: usize| x.is_valid(i).then(|| x.value(i));
+                Arc::new(
+                    (0..x.len())
+                        .map(|i| value(i)?.checked_sub(value(before(i)?)?))
+                        .collect::<Int64Array>(),
+                )
+            }
+            _ => {
+                let x = decimals(x)?;
+                let value = |i: usize| x.is_valid(i).then(|| x.value(i));
+                Arc::new(
+                    (0..x.len())
+                        .map(|i| {
+                            let (now, then) = (value(i)?, value(before(i)?)?);
+                            Some(match self.pct {
+                                true => now / then - 1.0,
+                                false => now - then,
+                            })
+                        })
+                        .collect::<Float64Array>(),
+                )
+            }
+        })
+    }
+}
+
+/// The place of each value, or its percent rank.
+#[derive(Debug)]
+pub(super) struct Rank {
+    pub(super) percent: bool,
+}
+
+impl Function for Rank {
+    fn name(&self) -> &str {
+        match self.percent {
+            true => "percent_rank",
+            false => "rank",
+        }
+    }
+
+    fn data_type(&self, args: &[DataType]) -> Result<DataType> {
+        let t = &args[0];
+        if !RowConverter::supports_fields(&[SortField::new(t.clone())]) {
+            return Err(cant_compare(t, t));
+        }
+        Ok(match self.percent {
+            true => DataType::Float64,
+            false => DataType::Int64,
+        })
+    }
+
+    fn whole_column(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, args: &[ArrayRef], _at: &Eval) -> Result<ArrayRef> {
+        let x = &args[0];
+        let t = x.data_type();
+        let converter =
+            RowConverter::new(vec![SortField::new(t.clone())]).map_err(|_| cant_compare(t, t))?;
+        let rows = converter.convert_columns(std::slice::from_ref(x))?;
+        let mut order: Vec<usize> = (0..x.len()).filter(|&i| x.is_valid(i)).collect();
+        order.sort_by(|&a, &b| rows.row(a).cmp(&rows.row(b)));
+        let mut ranks: Vec<Option<i64>> = vec![None; x.len()];
+        for (k, &i) in order.iter().enumerate() {
+            ranks[i] = Some(match k > 0 && rows.row(order[k - 1]) == rows.row(i) {
+                true => ranks[order[k - 1]].unwrap_or(1),
+                false => k as i64 + 1,
+            });
+        }
+        Ok(match self.percent {
+            false => Arc::new(Int64Array::from(ranks)),
+            true => {
+                let n = order.len() as f64;
+                Arc::new(
+                    ranks
+                        .into_iter()
+                        .map(|r| {
+                            r.map(|r| match n > 1.0 {
+                                true => (r as f64 - 1.0) / (n - 1.0),
+                                false => 0.0,
+                            })
+                        })
+                        .collect::<Float64Array>(),
+                )
+            }
+        })
+    }
+}
+
+/// A statistic of the last `window` rows.
+#[derive(Debug)]
+pub(super) struct Rolling {
+    pub(super) window: usize,
+    pub(super) of: Of,
+}
+
+impl Function for Rolling {
+    fn name(&self) -> &str {
+        match self.of {
+            Of::Mean => "rolling_mean",
+            Of::Sum => "rolling_sum",
+            Of::Min => "rolling_min",
+            Of::Max => "rolling_max",
+            Of::Std(_) => "rolling_std",
+            _ => "rolling_median",
+        }
+    }
+
+    fn data_type(&self, args: &[DataType]) -> Result<DataType> {
+        numbers(self.name(), args)?;
+        if self.window == 0 {
+            return Err(invalid!(FormulaTooSmall, what = "window", min = 1));
+        }
+        Ok(self.of.data_type(is_whole_type(&args[0])))
+    }
+
+    fn whole_column(&self) -> bool {
+        true
+    }
+
+    fn eval(&self, args: &[ArrayRef], at: &Eval) -> Result<ArrayRef> {
+        let x = &args[0];
+        let w = self.window;
+        let mut values = Vec::with_capacity(w);
+        let result: ArrayRef = match self.data_type(&[x.data_type().clone()])? {
+            DataType::Int64 => {
+                let x = whole(x)?;
+                let mut out = Vec::with_capacity(x.len());
+                for i in 0..x.len() {
+                    out.push(match i + 1 >= w {
+                        true => {
+                            values.clear();
+                            values.extend(
+                                (i + 1 - w..=i)
+                                    .filter(|&j| x.is_valid(j))
+                                    .map(|j| x.value(j)),
+                            );
+                            self.of.of_whole(&values)
+                        }
+                        false => None,
+                    });
+                }
+                Arc::new(Int64Array::from(out))
+            }
+            _ => {
+                let x = decimals(x)?;
+                let mut out = Vec::with_capacity(x.len());
+                let mut values = Vec::with_capacity(w);
+                for i in 0..x.len() {
+                    out.push(match i + 1 >= w {
+                        true => {
+                            values.clear();
+                            values.extend(
+                                (i + 1 - w..=i)
+                                    .filter(|&j| x.is_valid(j))
+                                    .map(|j| x.value(j)),
+                            );
+                            self.of.of_decimals(&values)
+                        }
+                        false => None,
+                    });
+                }
+                Arc::new(Float64Array::from(out))
+            }
+        };
+        // The first rows have no full window: not a failure.
+        let skip = (w - 1).min(result.len());
+        let after = Eval {
+            batch: at.batch,
+            rows: at.rows - skip,
+            first_row: at.first_row + skip,
+            invalid: at.invalid,
+            prepared: at.prepared,
+        };
+        let rest = result.slice(skip, result.len() - skip);
+        after.check(self.name(), &[x.slice(skip, x.len() - skip)], &rest)?;
+        Ok(result)
+    }
+}

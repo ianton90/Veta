@@ -15,6 +15,8 @@ use crate::error::{Error, ErrorCode};
 use crate::frame::Null;
 
 mod math;
+mod norm;
+mod stats;
 
 /// a: 7, -7, 0, null (int32); b: 2, 2, 0, 5; x: 1.5, NaN, -2, null;
 /// s: "ES", "FR", null, "PT"; t: true, false, null, true.
@@ -51,11 +53,18 @@ fn batch() -> RecordBatch {
     RecordBatch::try_new(schema, columns).unwrap()
 }
 
-/// Evaluates `expr`, checking its result has the planned type.
+/// Evaluates `expr` as rows 100–103 of a step's input (as all of it, with
+/// whole-column operations), checking its result has the planned type.
 fn eval_with(expr: impl Into<Expr>, invalid: Invalid) -> Result<ArrayRef> {
     let (expr, batch) = (expr.into(), batch());
     let t = expr.data_type(&batch.schema())?;
-    let result = expr.eval(&batch, 100, invalid)?;
+    let result = match expr.has_whole_column() {
+        true => crate::DataFrame::from_batches(batch.schema(), vec![batch])?
+            .apply_formula("result", expr.clone(), invalid)?
+            .column("result")?
+            .values()?,
+        false => expr.eval(&batch, 100, invalid)?,
+    };
     assert_eq!(result.data_type(), &t, "{expr:?}");
     Ok(result)
 }

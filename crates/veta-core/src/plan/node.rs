@@ -402,7 +402,10 @@ impl Node {
                     .columns()
                     .to_vec()
             }
-            (true, None, Some(step)) => step.derive(self.parent(), range.clone())?,
+            (true, None, Some(step)) => {
+                let input = self.parent.as_ref().ok_or_else(|| invalid!(ComputeFirst))?;
+                step.derive(input, range.clone())?
+            }
         };
         let mut from_input = from_input.columns().iter();
         columns

@@ -125,11 +125,7 @@ impl DataFrame {
         expr: impl Into<Expr>,
         invalid: Invalid,
     ) -> Result<Self> {
-        self.then(Formula {
-            name: name.to_owned(),
-            expr: expr.into(),
-            invalid,
-        })
+        self.then(Formula::new(name.to_owned(), expr.into(), invalid))
     }
 
     /// Converts `column` to `to`, reading text as `options` say

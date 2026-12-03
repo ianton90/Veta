@@ -95,7 +95,7 @@ impl Sample<f64> {
 
 /// Like [`quantile`], for values in any order (reordered, not sorted: two
 /// selections instead of a sort).
-pub(super) fn quantile_unsorted(values: &mut [f64], p: f64) -> Option<f64> {
+pub(crate) fn quantile_unsorted(values: &mut [f64], p: f64) -> Option<f64> {
     let last = values.len().checked_sub(1)?;
     let at = p.clamp(0.0, 1.0) * last as f64;
     let (low, high) = (at.floor() as usize, at.ceil() as usize);

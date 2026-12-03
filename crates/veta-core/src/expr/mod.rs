@@ -31,8 +31,11 @@ mod arith;
 mod function;
 mod logic;
 pub mod math;
+pub mod norm;
 mod nulls;
+pub mod stats;
 mod types;
+mod whole;
 
 use std::fmt;
 use std::sync::Arc;
@@ -48,6 +51,7 @@ use crate::frame::IntoValue;
 pub(crate) use function::{Eval, Function};
 pub use nulls::When;
 pub(crate) use types::{booleans, nulls_false};
+pub(crate) use whole::Prepared;
 
 /// What a formula does with a value it can't compute: a root of a negative
 /// number, a logarithm of zero, a division by zero, a value that doesn't
@@ -176,17 +180,31 @@ impl Expr {
     /// Its values for the rows of `batch`, whose first row is row
     /// `first_row` of the step's input. Each operation computes its inputs,
     /// then itself; an input is freed as soon as it has been used.
+    #[cfg(test)]
     pub(crate) fn eval(
         &self,
         batch: &RecordBatch,
         first_row: usize,
         invalid: Invalid,
     ) -> Result<ArrayRef> {
+        self.eval_prepared(batch, first_row, invalid, &Prepared::default())
+    }
+
+    /// [`Self::eval`] with its whole-column operations already computed
+    /// over the step's input ([`Self::prepare`]).
+    pub(crate) fn eval_prepared(
+        &self,
+        batch: &RecordBatch,
+        first_row: usize,
+        invalid: Invalid,
+        prepared: &Prepared,
+    ) -> Result<ArrayRef> {
         self.eval_at(&Eval {
             rows: batch.num_rows(),
             batch,
             first_row,
             invalid,
+            prepared,
         })
     }
 
@@ -198,6 +216,9 @@ impl Expr {
                 .ok_or_else(|| invalid!(ColumnNotFound, column = name))?
                 .clone()),
             Kind::Value(value) => Ok(repeat(value, at.rows)?),
+            Kind::Call(function, _) if function.whole_column() => {
+                at.prepared.get(function, at.first_row, at.rows)
+            }
             Kind::Call(function, args) => {
                 let args = args
                     .iter()

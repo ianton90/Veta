@@ -92,7 +92,7 @@ pub(crate) trait Step: fmt::Debug + Send + Sync {
     fn plan(&self, input: &Arc<Node>, context: &Context) -> Result<Planned>;
 
     /// For [`Effect::Derived`]: the new columns for input rows `rows`.
-    fn derive(&self, _input: &Node, _rows: Range<usize>) -> Result<Vec<ArrayRef>> {
+    fn derive(&self, _input: &Arc<Node>, _rows: Range<usize>) -> Result<Vec<ArrayRef>> {
         Err(invalid!(ComputeFirst))
     }
 

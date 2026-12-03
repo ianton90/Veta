@@ -91,6 +91,49 @@ pub(crate) fn quantile(values: &mut [f64], q: f64, how: Interpolation) -> Option
     })
 }
 
+/// The variance of `n` values whose squared deviations from their mean add
+/// up to `m2` (dividing by n, or n − 1 for a sample).
+pub(crate) fn variance_of(n: u64, m2: f64, sample: bool) -> Option<f64> {
+    let divisor = n as f64 - if sample { 1.0 } else { 0.0 };
+    (divisor > 0.0)
+        .then(|| m2 / divisor)
+        .filter(|v| v.is_finite())
+}
+
+/// The skewness of `n` values whose deviations from their mean, squared
+/// and cubed, add up to `m2` and `m3`.
+pub(crate) fn skew_of(n: u64, m2: f64, m3: f64, sample: bool) -> Option<f64> {
+    let count = n as f64;
+    if n < 1 || m2 <= 0.0 {
+        return None;
+    }
+    let g1 = count.sqrt() * m3 / m2.powf(1.5);
+    let skew = match sample {
+        false => g1,
+        true if n > 2 => g1 * (count * (count - 1.0)).sqrt() / (count - 2.0),
+        true => return None,
+    };
+    skew.is_finite().then_some(skew)
+}
+
+/// The excess kurtosis of `n` values whose deviations from their mean,
+/// squared and to the fourth, add up to `m2` and `m4`.
+pub(crate) fn kurtosis_of(n: u64, m2: f64, m4: f64, sample: bool) -> Option<f64> {
+    let count = n as f64;
+    if n < 1 || m2 <= 0.0 {
+        return None;
+    }
+    let g2 = count * m4 / (m2 * m2) - 3.0;
+    let kurtosis = match sample {
+        false => g2,
+        true if n > 3 => {
+            ((count + 1.0) * g2 + 6.0) * (count - 1.0) / ((count - 2.0) * (count - 3.0))
+        }
+        true => return None,
+    };
+    kurtosis.is_finite().then_some(kurtosis)
+}
+
 /// What the statistics asked for need from each value.
 #[derive(Debug, Clone, Copy, Default)]
 pub(crate) struct Needs {
@@ -363,40 +406,7 @@ impl Aggregate {
 
     /// The variance (dividing by n, or n − 1 for a sample).
     pub(crate) fn variance(&self, sample: bool) -> Option<f64> {
-        let divisor = self.n as f64 - if sample { 1.0 } else { 0.0 };
-        (divisor > 0.0)
-            .then(|| self.m2 / divisor)
-            .filter(|v| v.is_finite())
-    }
-
-    /// The skewness.
-    fn skew(&self, sample: bool) -> Option<f64> {
-        let n = self.n as f64;
-        if self.n < 1 || self.m2 <= 0.0 {
-            return None;
-        }
-        let g1 = n.sqrt() * self.m3 / self.m2.powf(1.5);
-        let skew = match sample {
-            false => g1,
-            true if self.n > 2 => g1 * (n * (n - 1.0)).sqrt() / (n - 2.0),
-            true => return None,
-        };
-        skew.is_finite().then_some(skew)
-    }
-
-    /// The excess kurtosis.
-    fn kurtosis(&self, sample: bool) -> Option<f64> {
-        let n = self.n as f64;
-        if self.n < 1 || self.m2 <= 0.0 {
-            return None;
-        }
-        let g2 = n * self.m4 / (self.m2 * self.m2) - 3.0;
-        let kurtosis = match sample {
-            false => g2,
-            true if self.n > 3 => ((n + 1.0) * g2 + 6.0) * (n - 1.0) / ((n - 2.0) * (n - 3.0)),
-            true => return None,
-        };
-        kurtosis.is_finite().then_some(kurtosis)
+        variance_of(self.n, self.m2, sample)
     }
 
     /// The `q` quantile, taken as `how` says.
@@ -438,8 +448,10 @@ impl Aggregate {
             Stat::Std(sample) => StatValue::Number(self.variance(sample).map(f64::sqrt)),
             Stat::Median => StatValue::Number(quantile_unsorted(&mut self.values, 0.5)),
             Stat::Quantile(q) => StatValue::Number(quantile_unsorted(&mut self.values, q)),
-            Stat::Skew(sample) => StatValue::Number(self.skew(sample)),
-            Stat::Kurtosis(sample) => StatValue::Number(self.kurtosis(sample)),
+            Stat::Skew(sample) => StatValue::Number(skew_of(self.n, self.m2, self.m3, sample)),
+            Stat::Kurtosis(sample) => {
+                StatValue::Number(kurtosis_of(self.n, self.m2, self.m4, sample))
+            }
             Stat::Mode => StatValue::Number(self.mode_row().map(|r| r as f64)),
         }
     }

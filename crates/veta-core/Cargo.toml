@@ -13,6 +13,7 @@ parquet.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sysinfo.workspace = true
+statrs.workspace = true
 
 [dev-dependencies]
 veta-testkit.workspace = true

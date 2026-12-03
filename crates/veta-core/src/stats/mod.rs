@@ -13,9 +13,10 @@ mod full;
 mod sample;
 mod summary;
 
-pub(crate) use aggregate::{Aggregate, Needs};
+pub(crate) use aggregate::{Aggregate, Needs, kurtosis_of, skew_of, variance_of};
 pub use aggregate::{Interpolation, Stat, StatValue};
 pub use distinct::COUNTED_LIMIT;
 pub use distribution::{DENSITY_POINTS, HISTOGRAM_BINS};
 pub use sample::SAMPLE_SIZE;
+pub(crate) use sample::quantile_unsorted;
 pub use summary::*;

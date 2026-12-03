@@ -52,7 +52,7 @@ impl Step for Shift {
 
     /// Rows `rows` of the shifted columns: the input's rows `rows.len()`
     /// above (or below), nulls where there are none.
-    fn derive(&self, input: &Node, rows: Range<usize>) -> Result<Vec<ArrayRef>> {
+    fn derive(&self, input: &Arc<Node>, rows: Range<usize>) -> Result<Vec<ArrayRef>> {
         let mut shifted = self.columns.positions(input.schema())?;
         shifted.sort_unstable();
         let total = input.rows()? as i64;

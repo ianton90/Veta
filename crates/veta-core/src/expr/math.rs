@@ -28,7 +28,7 @@ use crate::display::type_name;
 use crate::error::{Result, invalid};
 
 /// Checks that every argument is a number.
-fn numbers(name: &str, args: &[DataType]) -> Result<()> {
+pub(super) fn numbers(name: &str, args: &[DataType]) -> Result<()> {
     match args.iter().find(|t| !is_number(t)) {
         Some(t) => Err(needs_number(name, t)),
         None => Ok(()),
@@ -285,11 +285,11 @@ fn call(f: impl Function + 'static, args: Vec<Expr>) -> Expr {
     Expr::call(f, args)
 }
 
-fn real1(name: &'static str, f: fn(f64) -> f64, x: impl Into<Expr>) -> Expr {
+pub(super) fn real1(name: &'static str, f: fn(f64) -> f64, x: impl Into<Expr>) -> Expr {
     call(Real1 { name, f }, vec![x.into()])
 }
 
-fn real2(
+pub(super) fn real2(
     name: &'static str,
     f: fn(f64, f64) -> f64,
     a: impl Into<Expr>,
@@ -298,7 +298,7 @@ fn real2(
     call(Real2 { name, f }, vec![a.into(), b.into()])
 }
 
-fn whole2(
+pub(super) fn whole2(
     name: &'static str,
     f: fn(i64, i64) -> Option<i64>,
     a: impl Into<Expr>,

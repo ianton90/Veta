@@ -8,7 +8,7 @@ use arrow::array::{AsArray, Float64Array, Int64Array, StringArray};
 use arrow::datatypes::{DataType, Field, Float64Type, Int64Type, Schema};
 use arrow::record_batch::RecordBatch;
 use veta_core::error::ErrorCode;
-use veta_core::expr::{col, lit, when};
+use veta_core::expr::{col, lit, norm, stats, when};
 use veta_core::{DataFrame, Error, Invalid, Order};
 
 /// id: i, amount: i * 10 (null every 4th), name: "n{i % 3}", in batches of
@@ -189,4 +189,59 @@ fn decimals_follow_ieee() {
         df.apply_formula("inv", 1 / col("x"), Invalid::Fail)
             .is_err()
     );
+}
+
+#[test]
+fn whole_column_over_every_batch() {
+    for df in modes(5000) {
+        // Totals: of all 5000 rows, whatever batch a row is in.
+        let df = df
+            .apply_formula("total", col("id").sum(), Invalid::Nan)
+            .unwrap()
+            .apply_formula("running", stats::cum_sum(col("id")), Invalid::Nan)
+            .unwrap()
+            .apply_formula("place", stats::rank(-col("id")), Invalid::Nan)
+            .unwrap()
+            .apply_formula("before", stats::diff(col("id"), 1), Invalid::Nan)
+            .unwrap();
+        assert!(
+            ints(&df, "total")
+                .iter()
+                .all(|&t| t == Some(4999 * 5000 / 2))
+        );
+        let running = ints(&df, "running");
+        assert_eq!(running[1999], Some(1999 * 2000 / 2));
+        assert_eq!(running[4999], Some(4999 * 5000 / 2));
+        assert_eq!(ints(&df, "place")[1000], Some(4000));
+        let before = ints(&df, "before");
+        assert_eq!(before[0], None);
+        assert!(before[1..].iter().all(|&d| d == Some(1)));
+        // A filter by a total.
+        let above = df.filter(col("id").greater(col("id").mean())).unwrap();
+        assert_eq!(above.num_rows().unwrap(), 2500);
+        let z = df
+            .apply_formula("z", norm::zscore(col("amount"), true), Invalid::Nan)
+            .unwrap();
+        let z = z.column("z").unwrap().values().unwrap();
+        let z: Vec<f64> = z.as_primitive::<Float64Type>().iter().flatten().collect();
+        let mean = z.iter().sum::<f64>() / z.len() as f64;
+        assert_eq!(z.len(), 3750);
+        assert!(mean.abs() < 1e-9, "{mean}");
+    }
+}
+
+#[test]
+fn random_draws_repeat() {
+    let draws = |df: &DataFrame| {
+        let df = df
+            .apply_formula("u", stats::rand(stats::uniform(0.0, 1.0), 42), Invalid::Nan)
+            .unwrap();
+        let u = df.column("u").unwrap().values().unwrap();
+        u.as_primitive::<Float64Type>().iter().collect::<Vec<_>>()
+    };
+    let [eager, lazy] = modes(3000);
+    let first = draws(&eager);
+    assert_eq!(first, draws(&lazy));
+    let mean = first.iter().flatten().sum::<f64>() / 3000.0;
+    assert!((mean - 0.5).abs() < 0.03, "{mean}");
 }

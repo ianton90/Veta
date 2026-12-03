@@ -80,8 +80,12 @@ veta-core/src/
                          checks), types.rs (which types go together),
                          arith.rs (+ - * / %), logic.rs (comparisons,
                          is_in, & | ^ !), nulls.rs (is_null, fill_null,
-                         fill_nan, when, cast), math.rs (the math
-                         module), tests/ (one file per module)
+                         fill_nan, when, cast), whole.rs (operations
+                         over a whole column: computed first over the
+                         step's input, Prepared), math.rs (the math
+                         module), stats/ (across values, totals,
+                         running and ranking, distributions), norm.rs,
+                         tests/ (one file per module)
   model/                 Document (document/), Workbook, metadata, undo
                          history
   controller/            the only way to change a Document
@@ -497,7 +501,12 @@ the methods to include, their names and parameters are reviewed in #198.
   is given (checked when the step is planned) and its values for a batch.
   `Invalid::Fail` stops the step at the first value an operation can't
   compute (NaN, infinity, overflow, division by zero, failed cast), naming
-  its row. The GUI translates an Excel-like formula (syntax to be defined)
+  its row. Operations over a whole column (totals such as
+  `col("x").mean()`, running values, ranks, rolling windows) say so
+  (`Function::whole_column`): before batches are evaluated, the step
+  computes them over all of its input, in pieces on all cores, and keeps
+  their results (one value, or one per row) for its input
+  (`Expr::prepare`); a lazy formula computes them once, on its first read. The GUI translates an Excel-like formula (syntax to be defined)
   into an `Expr`; the core has no formula text for now.
 
 ```rust
