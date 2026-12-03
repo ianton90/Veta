@@ -28,6 +28,7 @@
 //! builds it. Decisions 77–87 list the names.
 
 mod arith;
+pub mod date;
 mod function;
 mod logic;
 pub mod math;

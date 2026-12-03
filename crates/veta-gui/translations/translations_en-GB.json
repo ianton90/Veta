@@ -47,6 +47,7 @@
   "ERR_FORMAT_UNKNOWN_CODE": "unknown format code %{code}",
   "ERR_FORMULA_BAD_DISTRIBUTION": "{distribution} can't have these parameters: {cause}",
   "ERR_FORMULA_BAD_PATTERN": "{pattern} is not a valid pattern: {cause}",
+  "ERR_FORMULA_BAD_TIMEZONE": "{zone} is not a time zone",
   "ERR_FORMULA_CANT_CALCULATE": "can't do arithmetic on {a} and {b}",
   "ERR_FORMULA_CANT_CAST": "can't convert {from} to {to}",
   "ERR_FORMULA_CANT_CHOOSE": "can't choose between {a} and {b}",

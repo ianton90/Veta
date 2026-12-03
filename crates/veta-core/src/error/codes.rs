@@ -78,6 +78,7 @@ error_codes! {
     FormatUnknownCode => "unknown format code %{code}",
     FormulaBadDistribution => "{distribution} can't have these parameters: {cause}",
     FormulaBadPattern => "{pattern} is not a valid pattern: {cause}",
+    FormulaBadTimezone => "{zone} is not a time zone",
     FormulaCantCalculate => "can't do arithmetic on {a} and {b}",
     FormulaCantCast => "can't convert {from} to {to}",
     FormulaCantChoose => "can't choose between {a} and {b}",

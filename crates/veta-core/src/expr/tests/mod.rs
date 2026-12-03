@@ -14,6 +14,7 @@ use super::*;
 use crate::error::{Error, ErrorCode};
 use crate::frame::Null;
 
+mod date;
 mod math;
 mod norm;
 mod stats;

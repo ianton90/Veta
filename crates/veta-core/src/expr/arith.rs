@@ -3,7 +3,8 @@
 //! Whole numbers give whole numbers; a decimal on either side gives a
 //! decimal; `/` always gives a decimal. `%` floors: the remainder takes
 //! the divisor's sign (−7 % 2 = 1). Whole-number overflow and division by
-//! zero give null; decimals follow IEEE 754 (infinity, NaN).
+//! zero give null; decimals follow IEEE 754 (infinity, NaN). `+` and `-`
+//! also move dates and times by durations ([`super::date`]).
 
 use std::ops;
 use std::sync::Arc;
@@ -44,6 +45,12 @@ impl Function for Arith {
 
     fn data_type(&self, args: &[DataType]) -> Result<DataType> {
         let (a, b) = (&args[0], &args[1]);
+        let dated = matches!(self.0, Op::Add | Op::Sub)
+            .then(|| super::date::arith_type(self.0 == Op::Sub, a, b))
+            .flatten();
+        if let Some(t) = dated {
+            return Ok(t);
+        }
         if !is_number(a) || !is_number(b) {
             let (a, b) = (type_name(a), type_name(b));
             return Err(match self.0 {
@@ -59,6 +66,14 @@ impl Function for Arith {
 
     fn eval(&self, args: &[ArrayRef], at: &Eval) -> Result<ArrayRef> {
         let (a, b) = (&args[0], &args[1]);
+        let types = [a.data_type().clone(), b.data_type().clone()];
+        if !is_number(&types[0]) || !is_number(&types[1]) {
+            // Dates, times and durations (the types were checked when planned).
+            let t = self.data_type(&types)?;
+            let result = super::date::arith(self.0 == Op::Sub, a, b, &t)?;
+            at.check(self.name(), args, &result)?;
+            return Ok(result);
+        }
         let decimal = self.0 == Op::Div || is_decimal(a.data_type()) || is_decimal(b.data_type());
         let result: ArrayRef = if decimal {
             let (a, b) = (decimals(a)?, decimals(b)?);
