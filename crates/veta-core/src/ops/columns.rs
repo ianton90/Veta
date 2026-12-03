@@ -225,7 +225,7 @@ pub(crate) struct InsertColumn {
 }
 
 impl ColumnOp for InsertColumn {
-    fn reads(&self) -> Vec<String> {
+    fn reads(&self, _schema: &Schema) -> Vec<String> {
         Vec::new()
     }
 
@@ -242,7 +242,12 @@ impl ColumnOp for InsertColumn {
         Ok(fields)
     }
 
-    fn apply(&self, batch: &RecordBatch, schema: &Arc<Schema>) -> Result<RecordBatch> {
+    fn apply(
+        &self,
+        batch: &RecordBatch,
+        schema: &Arc<Schema>,
+        _first_row: usize,
+    ) -> Result<RecordBatch> {
         let column = new_null_array(&self.data_type, batch.num_rows());
         Ok(RecordBatch::try_new(schema.clone(), vec![column])?)
     }

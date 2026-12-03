@@ -72,7 +72,15 @@ veta-core/src/
                          rename, move, insert), derive.rs (ColumnOp: a
                          step making columns from columns, row for row),
                          convert (cast, replace, format, fill value),
-                         split, nested, shift, fill (down/up), cells
+                         split, nested, shift, fill (down/up), cells,
+                         formula.rs (apply_formula, filter)
+  expr/                  expressions (#205): Expr (col, lit, all, any,
+                         when), function.rs (the Function trait every
+                         operation implements, Eval, Invalid::Fail
+                         checks), types.rs (which types go together),
+                         arith.rs (+ - * / %), logic.rs (comparisons,
+                         is_in, & | ^ !), nulls.rs (is_null, fill_null,
+                         fill_nan, when, cast)
   model/                 Document (document/), Workbook, metadata, undo
                          history
   controller/            the only way to change a Document
@@ -477,18 +485,24 @@ the methods to include, their names and parameters are reviewed in #198.
   steps, each step's output and, optionally, the history.
 - `Column`: one column of a frame, with per-column methods (statistics, …).
   Frame-level methods are separate.
-- `Expr`: a formula as a tree of operations, built with functions:
-  `sqrt(add(pow(col("a"), 2), pow(col("b"), 2)))`. It is applied with
-  `df.apply_formula(name, expr)` and evaluated recursively (each operation
-  evaluates its inputs, then itself) on whole batches, freeing intermediate
-  results as soon as they are used. Filters, conditions and computed columns
-  share it. The GUI translates an Excel-like formula (syntax to be defined)
+- `Expr`: a formula as a tree of operations, built with operators,
+  methods and functions grouped in modules (decisions 77–87):
+  `math::sqrt(col("a") * col("a") + col("b") * col("b"))`. It is applied
+  with `df.apply_formula(name, expr, Invalid::Nan)` (in place of a column
+  of that name, or added at the end) or `df.filter(expr)`, and evaluated
+  recursively (each operation evaluates its inputs, then itself) on whole
+  batches, freeing intermediate results as soon as they are used. Every
+  operation implements `Function`: the type of its result for the types it
+  is given (checked when the step is planned) and its values for a batch.
+  `Invalid::Fail` stops the step at the first value an operation can't
+  compute (NaN, infinity, overflow, division by zero, failed cast), naming
+  its row. The GUI translates an Excel-like formula (syntax to be defined)
   into an `Expr`; the core has no formula text for now.
 
 ```rust
 let df = veta_core::read_parquet("sales.parquet", false)?; // true: lazy
-let df = df.filter(gt(col("amount"), 100))?
-    .apply_formula("net", mul(col("amount"), sub(1, col("discount"))))?;
+let df = df.filter(col("amount").greater(100))?
+    .apply_formula("net", col("amount") * (1 - col("discount")), Invalid::Nan)?;
 let mean = df.column("net")?.mean()?;
 df.write_parquet("out.parquet", &df.writer_settings())?;
 ```
@@ -600,7 +614,7 @@ struct that implements `Default`, always passed
 |---|---|
 | Reading and writing | `read_parquet(path, lazy)`, `read_csv(path, CsvOptions)`, `read_json(path)`, `DataFrame::new()`, `from_batches`; `write_parquet(path, &WriterSettings)` (`writer_settings()`: those of the file read), `write_csv(path, CsvExportOptions)`, `write_json`, `write_ndjson` |
 | Inspecting | `num_rows`, `num_columns`, `columns`, `column_types`, `schema`, `column(name or position)`, `value(row, column)`, `rows(range) -> RecordBatch`, `head(n)`, `tail(n)`, `collect`, `describe` |
-| Column steps | `keep_columns`, `drop_columns`, `rename([(from, to)])`, `move_column(name, at)`, `move_columns(names, at)`, `reorder_columns(names)`, `insert_column(name, type, at)`, `apply_formula(name, expr)`, `cast(column, type, CastOptions)`, `fill_null(column, Fill::Value / Down / Up)`, `replace(column, find, with, ReplaceOptions { whole_cell, case_sensitive })`, `format_text`, `split`, `merge_columns`, `unnest`, `explode`, `implode`, `add_field`, `remove_field`, `shift(column, n)`, `shift_all(n)` |
+| Column steps | `keep_columns`, `drop_columns`, `rename([(from, to)])`, `move_column(name, at)`, `move_columns(names, at)`, `reorder_columns(names)`, `insert_column(name, type, at)`, `apply_formula(name, expr, Invalid)`, `cast(column, type, CastOptions)`, `fill_null(column, Fill::Value / Down / Up)`, `replace(column, find, with, ReplaceOptions { whole_cell, case_sensitive })`, `format_text`, `split`, `merge_columns`, `unnest`, `explode`, `implode`, `add_field`, `remove_field`, `shift(column, n)`, `shift_all(n)` |
 | Row steps | `filter(expr)`, `sort(keys, nulls_first)`, `slice(rows, columns)` (like `iloc`: rows and columns each `..`, a range or list, names or positions, or a mask), `keep_rows(rows)`, `sample(fraction, seed)`, `insert_rows(at, count)`, `drop_rows(rows)`, `set(row, column, value)`, `drop_nulls(columns)` (a row goes if any listed column is null; no columns means all), `unique(columns, Keep)`, `reverse`, `buffer` |
 | Column statistics | `len` (rows, nulls included), `count_values` (non-null), `count_nulls`, `n_unique`, `min`, `max`, `sum`, `mean`, `median`, `std(sample)`, `var(sample)`, `quantile(q, Interpolation)`, `mode`, `skew(sample)`, `kurtosis(sample)`; later `frequencies` (how often each value appears; also the input for histograms and violin plots) |
 | Frame statistics | `describe`, `stats(columns, [Stat])` (several in one pass) |

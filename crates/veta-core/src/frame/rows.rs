@@ -3,8 +3,9 @@
 
 use super::DataFrame;
 use crate::error::Result;
+use crate::expr::Expr;
 use crate::ops::{
-    Buffer, Columns, DropDuplicates, DropNulls, Implode, InsertRows, Keep, Reverse, Sample,
+    Buffer, Columns, DropDuplicates, DropNulls, Filter, Implode, InsertRows, Keep, Reverse, Sample,
     SortRows,
 };
 use crate::transforms::sort::{Sort, SortKey};
@@ -33,6 +34,14 @@ impl DataFrame {
             })
             .collect();
         self.then(SortRows(Sort { keys }))
+    }
+
+    /// Keeps the rows where `condition` is true; rows where it is null go
+    /// too: `df.filter(col("amount").greater(100))`.
+    pub fn filter(&self, condition: impl Into<Expr>) -> Result<Self> {
+        self.then(Filter {
+            condition: condition.into(),
+        })
     }
 
     /// The rows in reverse order.

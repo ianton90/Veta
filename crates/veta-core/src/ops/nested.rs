@@ -24,7 +24,7 @@ pub(crate) struct Unnest {
 }
 
 impl ColumnOp for Unnest {
-    fn reads(&self) -> Vec<String> {
+    fn reads(&self, _schema: &Schema) -> Vec<String> {
         vec![self.column.clone()]
     }
 
@@ -33,7 +33,12 @@ impl ColumnOp for Unnest {
         Ok(schema.fields().iter().map(|f| f.as_ref().clone()).collect())
     }
 
-    fn apply(&self, batch: &RecordBatch, schema: &Arc<Schema>) -> Result<RecordBatch> {
+    fn apply(
+        &self,
+        batch: &RecordBatch,
+        schema: &Arc<Schema>,
+        _first_row: usize,
+    ) -> Result<RecordBatch> {
         expand_levels(batch, &self.column, self.all_levels, schema)
     }
 }
@@ -49,7 +54,7 @@ pub(crate) struct ChangeField {
 }
 
 impl ColumnOp for ChangeField {
-    fn reads(&self) -> Vec<String> {
+    fn reads(&self, _schema: &Schema) -> Vec<String> {
         vec![self.column.clone()]
     }
 
@@ -63,7 +68,12 @@ impl ColumnOp for ChangeField {
         )
     }
 
-    fn apply(&self, batch: &RecordBatch, schema: &Arc<Schema>) -> Result<RecordBatch> {
+    fn apply(
+        &self,
+        batch: &RecordBatch,
+        schema: &Arc<Schema>,
+        _first_row: usize,
+    ) -> Result<RecordBatch> {
         change_field(batch, &self.column, schema)
     }
 }

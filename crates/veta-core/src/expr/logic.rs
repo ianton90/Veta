@@ -1,0 +1,316 @@
+//! Comparisons and logic (decision 82): `equals`, `greater`, `greater_eq`,
+//! `less`, `less_eq`, `between`, `is_in`; `& | ^ !` on true/false values;
+//! `all` and `any`.
+//!
+//! A comparison with null is null. Logic is three-valued: `null & false`
+//! is false, `null | true` is true, anything else with null is null. NaN
+//! equals itself and is above every number (IEEE 754 total order, as
+//! Arrow).
+
+use std::collections::HashSet;
+use std::ops;
+use std::sync::Arc;
+
+use arrow::array::{Array, ArrayRef, BooleanArray, new_null_array};
+use arrow::buffer::NullBuffer;
+use arrow::compute::kernels::cmp;
+use arrow::compute::{and_kleene, not, or_kleene};
+use arrow::datatypes::DataType;
+use arrow::row::{RowConverter, SortField};
+
+use super::types::{booleans, cant_compare, common, is_bool, is_number, needs_bool, to};
+use super::{Eval, Expr, Function};
+use crate::display::type_name;
+use crate::error::{Result, invalid};
+use crate::frame::IntoValue;
+
+#[derive(Debug, Clone, Copy)]
+enum Cmp {
+    Equals,
+    Greater,
+    GreaterEq,
+    Less,
+    LessEq,
+}
+
+/// `a` compared with `b`.
+#[derive(Debug)]
+struct Compare(Cmp);
+
+impl Function for Compare {
+    fn name(&self) -> &str {
+        match self.0 {
+            Cmp::Equals => "equals",
+            Cmp::Greater => "greater",
+            Cmp::GreaterEq => "greater_eq",
+            Cmp::Less => "less",
+            Cmp::LessEq => "less_eq",
+        }
+    }
+
+    fn data_type(&self, args: &[DataType]) -> Result<DataType> {
+        common(&args[0], &args[1]).ok_or_else(|| cant_compare(&args[0], &args[1]))?;
+        Ok(DataType::Boolean)
+    }
+
+    fn eval(&self, args: &[ArrayRef], _at: &Eval) -> Result<ArrayRef> {
+        Ok(Arc::new(compare(self.0, &args[0], &args[1])?))
+    }
+}
+
+/// `a` compared with `b`, as their common type.
+fn compare(op: Cmp, a: &ArrayRef, b: &ArrayRef) -> Result<BooleanArray> {
+    let t = common(a.data_type(), b.data_type())
+        .ok_or_else(|| cant_compare(a.data_type(), b.data_type()))?;
+    if t == DataType::Null {
+        return Ok(BooleanArray::new_null(a.len()));
+    }
+    let (a, b) = (to(a, &t)?, to(b, &t)?);
+    Ok(match op {
+        Cmp::Equals => cmp::eq(&a, &b)?,
+        Cmp::Greater => cmp::gt(&a, &b)?,
+        Cmp::GreaterEq => cmp::gt_eq(&a, &b)?,
+        Cmp::Less => cmp::lt(&a, &b)?,
+        Cmp::LessEq => cmp::lt_eq(&a, &b)?,
+    })
+}
+
+/// `low <= a <= high`.
+#[derive(Debug)]
+struct Between;
+
+impl Function for Between {
+    fn name(&self) -> &str {
+        "between"
+    }
+
+    fn data_type(&self, args: &[DataType]) -> Result<DataType> {
+        for bound in &args[1..] {
+            common(&args[0], bound).ok_or_else(|| cant_compare(&args[0], bound))?;
+        }
+        Ok(DataType::Boolean)
+    }
+
+    fn eval(&self, args: &[ArrayRef], _at: &Eval) -> Result<ArrayRef> {
+        let low = compare(Cmp::GreaterEq, &args[0], &args[1])?;
+        let high = compare(Cmp::LessEq, &args[0], &args[2])?;
+        Ok(Arc::new(and_kleene(&low, &high)?))
+    }
+}
+
+/// Whether `a` is one of `values`.
+#[derive(Debug)]
+struct IsIn {
+    values: ArrayRef,
+}
+
+impl Function for IsIn {
+    fn name(&self) -> &str {
+        "is_in"
+    }
+
+    fn data_type(&self, args: &[DataType]) -> Result<DataType> {
+        common(&args[0], self.values.data_type())
+            .ok_or_else(|| cant_compare(&args[0], self.values.data_type()))?;
+        Ok(DataType::Boolean)
+    }
+
+    fn eval(&self, args: &[ArrayRef], _at: &Eval) -> Result<ArrayRef> {
+        let a = &args[0];
+        let t = common(a.data_type(), self.values.data_type())
+            .ok_or_else(|| cant_compare(a.data_type(), self.values.data_type()))?;
+        if t == DataType::Null {
+            return Ok(new_null_array(&DataType::Boolean, a.len()));
+        }
+        let converter = RowConverter::new(vec![SortField::new(t.clone())])?;
+        let values = converter.convert_columns(&[to(&self.values, &t)?])?;
+        let set: HashSet<_> = values.iter().collect();
+        let a = to(a, &t)?;
+        let rows = converter.convert_columns(std::slice::from_ref(&a))?;
+        Ok(Arc::new(
+            (0..a.len())
+                .map(|i| a.is_valid(i).then(|| set.contains(&rows.row(i))))
+                .collect::<BooleanArray>(),
+        ))
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Op {
+    And,
+    Or,
+    Xor,
+    Not,
+}
+
+/// `a & b`, `a | b`, `a ^ b` or `!a`, on true/false values only: on
+/// numbers `^` would read as a power and `!` as a bitwise not (decision
+/// 82).
+#[derive(Debug)]
+struct Logic(Op);
+
+impl Function for Logic {
+    fn name(&self) -> &str {
+        match self.0 {
+            Op::And => "&",
+            Op::Or => "|",
+            Op::Xor => "^",
+            Op::Not => "!",
+        }
+    }
+
+    fn data_type(&self, args: &[DataType]) -> Result<DataType> {
+        for t in args {
+            if is_number(t) && *t != DataType::Null {
+                return Err(invalid!(
+                    FormulaLogicOnNumbers,
+                    what = self.name(),
+                    data_type = type_name(t)
+                ));
+            }
+            if !is_bool(t) {
+                return Err(needs_bool(self.name(), t));
+            }
+        }
+        Ok(DataType::Boolean)
+    }
+
+    fn eval(&self, args: &[ArrayRef], _at: &Eval) -> Result<ArrayRef> {
+        let a = booleans(&args[0])?;
+        if let Op::Not = self.0 {
+            return Ok(Arc::new(not(&a)?));
+        }
+        let b = booleans(&args[1])?;
+        Ok(Arc::new(match self.0 {
+            Op::And => and_kleene(&a, &b)?,
+            Op::Or => or_kleene(&a, &b)?,
+            _ => BooleanArray::new(
+                a.values() ^ b.values(),
+                NullBuffer::union(a.nulls(), b.nulls()),
+            ),
+        }))
+    }
+}
+
+/// Every condition true ([`super::all`]), or any ([`super::any`]).
+#[derive(Debug)]
+struct Fold {
+    all: bool,
+}
+
+impl Function for Fold {
+    fn name(&self) -> &str {
+        match self.all {
+            true => "all",
+            false => "any",
+        }
+    }
+
+    fn data_type(&self, args: &[DataType]) -> Result<DataType> {
+        match args.iter().find(|t| !is_bool(t)) {
+            Some(t) => Err(needs_bool(self.name(), t)),
+            None => Ok(DataType::Boolean),
+        }
+    }
+
+    fn eval(&self, args: &[ArrayRef], at: &Eval) -> Result<ArrayRef> {
+        let mut result = BooleanArray::from(vec![self.all; at.rows]);
+        for arg in args {
+            let arg = booleans(arg)?;
+            result = match self.all {
+                true => and_kleene(&result, &arg)?,
+                false => or_kleene(&result, &arg)?,
+            };
+        }
+        Ok(Arc::new(result))
+    }
+}
+
+pub(super) fn all(conditions: Vec<Expr>) -> Expr {
+    Expr::call(Fold { all: true }, conditions)
+}
+
+pub(super) fn any(conditions: Vec<Expr>) -> Expr {
+    Expr::call(Fold { all: false }, conditions)
+}
+
+impl Expr {
+    fn compare(self, op: Cmp, other: impl Into<Expr>) -> Expr {
+        Expr::call(Compare(op), vec![self, other.into()])
+    }
+
+    /// True where it equals `other`. Not equal: `!a.equals(b)`.
+    pub fn equals(self, other: impl Into<Expr>) -> Expr {
+        self.compare(Cmp::Equals, other)
+    }
+
+    /// True where it is above `other`.
+    pub fn greater(self, other: impl Into<Expr>) -> Expr {
+        self.compare(Cmp::Greater, other)
+    }
+
+    /// True where it is `other` or above.
+    pub fn greater_eq(self, other: impl Into<Expr>) -> Expr {
+        self.compare(Cmp::GreaterEq, other)
+    }
+
+    /// True where it is below `other`.
+    pub fn less(self, other: impl Into<Expr>) -> Expr {
+        self.compare(Cmp::Less, other)
+    }
+
+    /// True where it is `other` or below.
+    pub fn less_eq(self, other: impl Into<Expr>) -> Expr {
+        self.compare(Cmp::LessEq, other)
+    }
+
+    /// True where it is from `low` to `high`, both included.
+    pub fn between(self, low: impl Into<Expr>, high: impl Into<Expr>) -> Expr {
+        Expr::call(Between, vec![self, low.into(), high.into()])
+    }
+
+    /// True where it is one of `values`: `col("country").is_in(["ES", "PT"])`.
+    pub fn is_in<V: IntoValue>(self, values: impl IntoIterator<Item = V>) -> Expr {
+        let values: Vec<ArrayRef> = values.into_iter().map(IntoValue::into_value).collect();
+        let values = match values.first() {
+            None => new_null_array(&DataType::Null, 0),
+            Some(_) => {
+                let refs: Vec<&dyn Array> = values.iter().map(|v| v.as_ref()).collect();
+                arrow::compute::concat(&refs).unwrap_or_else(|_| new_null_array(&DataType::Null, 0))
+            }
+        };
+        Expr::call(IsIn { values }, vec![self])
+    }
+}
+
+impl<T: Into<Expr>> ops::BitAnd<T> for Expr {
+    type Output = Expr;
+
+    fn bitand(self, rhs: T) -> Expr {
+        Expr::call(Logic(Op::And), vec![self, rhs.into()])
+    }
+}
+
+impl<T: Into<Expr>> ops::BitOr<T> for Expr {
+    type Output = Expr;
+
+    fn bitor(self, rhs: T) -> Expr {
+        Expr::call(Logic(Op::Or), vec![self, rhs.into()])
+    }
+}
+
+impl<T: Into<Expr>> ops::BitXor<T> for Expr {
+    type Output = Expr;
+
+    fn bitxor(self, rhs: T) -> Expr {
+        Expr::call(Logic(Op::Xor), vec![self, rhs.into()])
+    }
+}
+
+impl ops::Not for Expr {
+    type Output = Expr;
+
+    fn not(self) -> Expr {
+        Expr::call(Logic(Op::Not), vec![self])
+    }
+}

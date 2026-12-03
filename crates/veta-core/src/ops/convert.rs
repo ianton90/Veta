@@ -14,7 +14,7 @@ use crate::transforms::cast::Cast;
 use crate::transforms::text::{Replace, TextOp, map_columns};
 
 impl ColumnOp for Cast {
-    fn reads(&self) -> Vec<String> {
+    fn reads(&self, _schema: &Schema) -> Vec<String> {
         vec![self.column.clone()]
     }
 
@@ -22,13 +22,18 @@ impl ColumnOp for Cast {
         self.output_fields(schema)
     }
 
-    fn apply(&self, batch: &RecordBatch, schema: &Arc<Schema>) -> Result<RecordBatch> {
+    fn apply(
+        &self,
+        batch: &RecordBatch,
+        schema: &Arc<Schema>,
+        _first_row: usize,
+    ) -> Result<RecordBatch> {
         Cast::apply(self, batch, schema)
     }
 }
 
 impl ColumnOp for Replace {
-    fn reads(&self) -> Vec<String> {
+    fn reads(&self, _schema: &Schema) -> Vec<String> {
         vec![self.column.clone()]
     }
 
@@ -37,7 +42,12 @@ impl ColumnOp for Replace {
         Ok(schema.fields().iter().map(|f| f.as_ref().clone()).collect())
     }
 
-    fn apply(&self, batch: &RecordBatch, schema: &Arc<Schema>) -> Result<RecordBatch> {
+    fn apply(
+        &self,
+        batch: &RecordBatch,
+        schema: &Arc<Schema>,
+        _first_row: usize,
+    ) -> Result<RecordBatch> {
         map_columns(batch, schema, std::slice::from_ref(&self.column), |c| {
             Replace::apply(self, c)
         })
@@ -52,7 +62,7 @@ pub(crate) struct FormatText {
 }
 
 impl ColumnOp for FormatText {
-    fn reads(&self) -> Vec<String> {
+    fn reads(&self, _schema: &Schema) -> Vec<String> {
         self.columns.clone()
     }
 
@@ -61,7 +71,12 @@ impl ColumnOp for FormatText {
         Ok(schema.fields().iter().map(|f| f.as_ref().clone()).collect())
     }
 
-    fn apply(&self, batch: &RecordBatch, schema: &Arc<Schema>) -> Result<RecordBatch> {
+    fn apply(
+        &self,
+        batch: &RecordBatch,
+        schema: &Arc<Schema>,
+        _first_row: usize,
+    ) -> Result<RecordBatch> {
         map_columns(batch, schema, &self.columns, |c| self.op.apply(c))
     }
 }
@@ -74,7 +89,7 @@ pub(crate) struct FillValue {
 }
 
 impl ColumnOp for FillValue {
-    fn reads(&self) -> Vec<String> {
+    fn reads(&self, _schema: &Schema) -> Vec<String> {
         vec![self.column.clone()]
     }
 
@@ -88,7 +103,12 @@ impl ColumnOp for FillValue {
         Ok(schema.fields().iter().map(|f| f.as_ref().clone()).collect())
     }
 
-    fn apply(&self, batch: &RecordBatch, schema: &Arc<Schema>) -> Result<RecordBatch> {
+    fn apply(
+        &self,
+        batch: &RecordBatch,
+        schema: &Arc<Schema>,
+        _first_row: usize,
+    ) -> Result<RecordBatch> {
         map_columns(
             batch,
             schema,

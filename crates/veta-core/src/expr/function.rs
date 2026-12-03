@@ -1,0 +1,81 @@
+//! The trait every operation of an expression implements, and what it is
+//! evaluated with.
+
+use std::fmt;
+
+use arrow::array::{Array, ArrayRef, Float64Array};
+use arrow::datatypes::DataType;
+use arrow::record_batch::RecordBatch;
+
+use super::Invalid;
+use crate::error::{Result, invalid};
+
+/// One operation: `+`, `greater`, `fill_null`, `sqrt`…
+pub(crate) trait Function: fmt::Debug + Send + Sync {
+    /// Its name as written, for errors: `"+"`, `"greater"`.
+    fn name(&self) -> &str;
+
+    /// The type of its result for arguments of `args` types, or why they
+    /// don't fit. Called when the step is planned.
+    fn data_type(&self, args: &[DataType]) -> Result<DataType>;
+
+    /// Its result for `args`, each an array of `at.rows` values of the
+    /// types [`Self::data_type`] was given.
+    fn eval(&self, args: &[ArrayRef], at: &Eval) -> Result<ArrayRef>;
+}
+
+/// What an expression is evaluated over.
+pub(crate) struct Eval<'a> {
+    pub(crate) batch: &'a RecordBatch,
+    /// Rows of the batch (also when it has no columns).
+    pub(crate) rows: usize,
+    /// The batch's first row in the step's input, for errors.
+    pub(crate) first_row: usize,
+    pub(crate) invalid: Invalid,
+}
+
+impl Eval<'_> {
+    /// With [`Invalid::Fail`], an error at the first row where `result`
+    /// has no value (null, NaN or infinity) although `function` got one in
+    /// every argument: a division by zero, an overflow, a root of a
+    /// negative number.
+    pub(crate) fn check(&self, function: &str, args: &[ArrayRef], result: &ArrayRef) -> Result<()> {
+        if self.invalid == Invalid::Nan {
+            return Ok(());
+        }
+        let floats = result.as_any().downcast_ref::<Float64Array>();
+        let missing = |i: usize| match floats {
+            _ if result.is_null(i) => true,
+            Some(f) => !f.value(i).is_finite(),
+            None => false,
+        };
+        let given = |i: usize| args.iter().all(|a| has_value(a.as_ref(), i));
+        match (0..result.len()).find(|&i| missing(i) && given(i)) {
+            Some(i) => Err(invalid!(
+                FormulaNoResult,
+                row = self.first_row + i,
+                function = function
+            )),
+            None => Ok(()),
+        }
+    }
+}
+
+/// Whether row `i` of `array` is a value: not null, and finite if a
+/// decimal.
+fn has_value(array: &dyn Array, i: usize) -> bool {
+    if array.is_null(i) {
+        return false;
+    }
+    match array.data_type() {
+        DataType::Float64 => array
+            .as_any()
+            .downcast_ref::<Float64Array>()
+            .is_some_and(|f| f.value(i).is_finite()),
+        DataType::Float32 => array
+            .as_any()
+            .downcast_ref::<arrow::array::Float32Array>()
+            .is_some_and(|f| f.value(i).is_finite()),
+        _ => true,
+    }
+}

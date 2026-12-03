@@ -3,6 +3,7 @@
 
 pub mod controller;
 pub mod error;
+pub mod expr;
 pub mod files;
 pub mod formulas;
 pub mod frame;
@@ -43,6 +44,7 @@ pub use arrow;
 pub use command::Command;
 pub use display::PathPart;
 pub use error::{Error, Result};
+pub use expr::Invalid;
 pub use files::convert::{CsvExportOptions, CsvOptions};
 pub use frame::{
     Column, ColumnRef, DataFrame, Fill, IntoValue, Null, Order, ReplaceOptions, read_csv,

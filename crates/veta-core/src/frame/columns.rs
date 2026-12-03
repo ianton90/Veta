@@ -8,9 +8,10 @@ use arrow::datatypes::DataType;
 use super::{DataFrame, IntoValue};
 use crate::display::PathPart;
 use crate::error::{Result, invalid};
+use crate::expr::{Expr, Invalid};
 use crate::ops::{
-    ChangeField, Columns, Explode, FillNearest, FillValue, FormatText, InsertColumn, Rename,
-    Reorder, Shift, Unnest,
+    ChangeField, Columns, Explode, FillNearest, FillValue, FormatText, Formula, InsertColumn,
+    Rename, Reorder, Shift, Unnest,
 };
 use crate::transforms::cast::{Cast, CastOptions};
 use crate::transforms::split::{Merge, Split, SplitBy};
@@ -111,6 +112,23 @@ impl DataFrame {
             name: name.to_owned(),
             data_type,
             at,
+        })
+    }
+
+    /// The column `name` computed from `expr`, row by row: in place of a
+    /// column of that name, or added at the end. `invalid` says what values
+    /// it can't compute become (decision 79):
+    /// `df.apply_formula("net", col("amount") * (1 - col("discount")), Invalid::Nan)`.
+    pub fn apply_formula(
+        &self,
+        name: &str,
+        expr: impl Into<Expr>,
+        invalid: Invalid,
+    ) -> Result<Self> {
+        self.then(Formula {
+            name: name.to_owned(),
+            expr: expr.into(),
+            invalid,
         })
     }
 

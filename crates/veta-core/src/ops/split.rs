@@ -10,7 +10,7 @@ use crate::error::Result;
 use crate::transforms::split::{Merge, Split};
 
 impl ColumnOp for Split {
-    fn reads(&self) -> Vec<String> {
+    fn reads(&self, _schema: &Schema) -> Vec<String> {
         vec![self.column.clone()]
     }
 
@@ -18,13 +18,18 @@ impl ColumnOp for Split {
         self.output_fields(schema)
     }
 
-    fn apply(&self, batch: &RecordBatch, schema: &Arc<Schema>) -> Result<RecordBatch> {
+    fn apply(
+        &self,
+        batch: &RecordBatch,
+        schema: &Arc<Schema>,
+        _first_row: usize,
+    ) -> Result<RecordBatch> {
         Split::apply(self, batch, schema)
     }
 }
 
 impl ColumnOp for Merge {
-    fn reads(&self) -> Vec<String> {
+    fn reads(&self, _schema: &Schema) -> Vec<String> {
         self.columns.clone()
     }
 
@@ -32,7 +37,12 @@ impl ColumnOp for Merge {
         self.output_fields(schema)
     }
 
-    fn apply(&self, batch: &RecordBatch, schema: &Arc<Schema>) -> Result<RecordBatch> {
+    fn apply(
+        &self,
+        batch: &RecordBatch,
+        schema: &Arc<Schema>,
+        _first_row: usize,
+    ) -> Result<RecordBatch> {
         Merge::apply(self, batch, schema)
     }
 }

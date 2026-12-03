@@ -16,23 +16,29 @@ use crate::plan::{Col, Context, Effect, Node, Planned, Step};
 
 /// A step that makes columns from columns, row for row.
 pub(crate) trait ColumnOp: fmt::Debug + Send + Sync {
-    /// The input columns it reads.
-    fn reads(&self) -> Vec<String>;
+    /// The columns of the input `schema` it reads.
+    fn reads(&self, schema: &Schema) -> Vec<String>;
 
     /// Checks it against `schema` and gives the output fields. Fields not
     /// read keep their place and name; read ones may change, move or go.
     fn fields(&self, schema: &Schema) -> Result<Vec<Field>>;
 
-    /// The output of `batch`, which holds only the columns read;
-    /// `schema` is [`Self::fields`] of the batch's schema.
-    fn apply(&self, batch: &RecordBatch, schema: &Arc<Schema>) -> Result<RecordBatch>;
+    /// The output of `batch`, which holds only the columns read and starts
+    /// at row `first_row` of the input; `schema` is [`Self::fields`] of the
+    /// batch's schema.
+    fn apply(
+        &self,
+        batch: &RecordBatch,
+        schema: &Arc<Schema>,
+        first_row: usize,
+    ) -> Result<RecordBatch>;
 }
 
 impl<T: ColumnOp> Step for T {
     fn plan(&self, input: &Arc<Node>, _context: &Context) -> Result<Planned> {
         let schema = input.schema();
         let output = Schema::new_with_metadata(self.fields(schema)?, schema.metadata().clone());
-        let reads = self.reads();
+        let reads = self.reads(schema);
         let read = read_schema(schema, &reads)?;
         let made = self.fields(&read)?;
         let map = output
@@ -57,17 +63,18 @@ impl<T: ColumnOp> Step for T {
     fn derive(&self, input: &Node, rows: Range<usize>) -> Result<Vec<ArrayRef>> {
         // In the input's order, as when planned.
         let mut positions = self
-            .reads()
+            .reads(input.schema())
             .iter()
             .map(|name| input.schema().index_of(name))
             .collect::<std::result::Result<Vec<_>, _>>()?;
         positions.sort_unstable();
+        let first_row = rows.start;
         let batch = input.read(rows, &positions)?;
         let schema = Arc::new(Schema::new_with_metadata(
             self.fields(&batch.schema())?,
             batch.schema().metadata().clone(),
         ));
-        Ok(self.apply(&batch, &schema)?.columns().to_vec())
+        Ok(self.apply(&batch, &schema, first_row)?.columns().to_vec())
     }
 }
 

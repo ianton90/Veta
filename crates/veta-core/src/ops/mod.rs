@@ -6,6 +6,7 @@ mod columns;
 mod convert;
 mod derive;
 mod fill;
+mod formula;
 mod nested;
 mod rows;
 mod shift;
@@ -16,6 +17,7 @@ pub use columns::Columns;
 pub(crate) use columns::{InsertColumn, KeepColumns, Rename, Reorder, position};
 pub(crate) use convert::{FillValue, FormatText};
 pub(crate) use fill::FillNearest;
+pub(crate) use formula::{Filter, Formula};
 pub(crate) use nested::{ChangeField, Explode, Unnest};
 pub use rows::Keep;
 pub(crate) use rows::{
