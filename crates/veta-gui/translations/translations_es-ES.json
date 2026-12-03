@@ -46,6 +46,7 @@
   "ERR_FORMAT_ONLY_TEXT": "un formato solo se aplica al leer texto",
   "ERR_FORMAT_UNKNOWN_CODE": "código de formato desconocido %{code}",
   "ERR_FORMULA_BAD_DISTRIBUTION": "{distribution} no admite estos parámetros: {cause}",
+  "ERR_FORMULA_BAD_PATTERN": "{pattern} no es un patrón válido: {cause}",
   "ERR_FORMULA_CANT_CALCULATE": "no se puede operar con {a} y {b}",
   "ERR_FORMULA_CANT_CAST": "no se puede convertir {from} en {to}",
   "ERR_FORMULA_CANT_CHOOSE": "no se puede elegir entre {a} y {b}",

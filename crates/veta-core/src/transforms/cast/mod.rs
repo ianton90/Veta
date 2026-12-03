@@ -447,7 +447,7 @@ fn month_name(text: &str, abbreviated: bool) -> Option<(u32, usize)> {
     Some((month as u32 + 1, len))
 }
 
-fn check_format(format: &str) -> Result<()> {
+pub(crate) fn check_format(format: &str) -> Result<()> {
     let mut chars = format.chars();
     let mut has_code = false;
     while let Some(c) = chars.next() {

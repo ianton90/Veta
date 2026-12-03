@@ -77,6 +77,7 @@ error_codes! {
     FormatOnlyText => "a format only applies when reading text",
     FormatUnknownCode => "unknown format code %{code}",
     FormulaBadDistribution => "{distribution} can't have these parameters: {cause}",
+    FormulaBadPattern => "{pattern} is not a valid pattern: {cause}",
     FormulaCantCalculate => "can't do arithmetic on {a} and {b}",
     FormulaCantCast => "can't convert {from} to {to}",
     FormulaCantChoose => "can't choose between {a} and {b}",

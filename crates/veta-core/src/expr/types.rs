@@ -121,6 +121,18 @@ pub(super) fn needs_number(function: &str, t: &DataType) -> Error {
 }
 
 /// `function` needs true/false; it got `t`.
+/// An error unless `t` is text (or null).
+pub(super) fn needs_text_or_null(function: &str, t: &DataType) -> Result<()> {
+    match is_text(t) || *t == DataType::Null {
+        true => Ok(()),
+        false => Err(invalid!(
+            FormulaNeedsText,
+            what = function,
+            data_type = type_name(t)
+        )),
+    }
+}
+
 pub(super) fn needs_bool(function: &str, t: &DataType) -> Error {
     invalid!(FormulaNeedsBool, what = function, data_type = type_name(t))
 }

@@ -85,6 +85,7 @@ veta-core/src/
                          step's input, Prepared), math.rs (the math
                          module), stats/ (across values, totals,
                          running and ranking, distributions), norm.rs,
+                         text.rs,
                          tests/ (one file per module)
   model/                 Document (document/), Workbook, metadata, undo
                          history

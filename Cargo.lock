@@ -3942,6 +3942,7 @@ version = "0.7.0"
 dependencies = [
  "arrow",
  "parquet",
+ "regex",
  "serde",
  "serde_json",
  "statrs",

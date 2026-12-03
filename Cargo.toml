@@ -30,6 +30,8 @@ uds_windows = "1.2"
 embed-resource = "3"
 # Decision 81: distributions and special functions for formulas.
 statrs = { version = "0.19", default-features = false }
+# Decision 85: text patterns in formulas.
+regex = "1"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

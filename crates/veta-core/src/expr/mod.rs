@@ -34,6 +34,7 @@ pub mod math;
 pub mod norm;
 mod nulls;
 pub mod stats;
+pub mod text;
 mod types;
 mod whole;
 

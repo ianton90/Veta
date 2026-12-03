@@ -172,7 +172,7 @@ fn find_from(s: &str, find: &str, from: usize, case_sensitive: bool) -> Option<(
     })
 }
 
-fn title_case(s: &str, out: &mut String) {
+pub(crate) fn title_case(s: &str, out: &mut String) {
     let mut start = true;
     for c in s.chars() {
         if c.is_alphanumeric() {
