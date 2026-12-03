@@ -15,9 +15,11 @@ use crate::error::{Error, ErrorCode};
 use crate::frame::Null;
 
 mod date;
+mod list;
 mod math;
 mod norm;
 mod stats;
+mod structs;
 mod text;
 
 /// a: 7, -7, 0, null (int32); b: 2, 2, 0, 5; x: 1.5, NaN, -2, null;

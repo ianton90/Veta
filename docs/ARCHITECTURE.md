@@ -87,6 +87,7 @@ veta-core/src/
                          running and ranking, distributions), norm.rs,
                          text.rs, date/ (calendar: wall clock and
                          instants; arith: + and - with durations),
+                         list.rs, structs.rs (.field, structs::of),
                          tests/ (one file per module)
   model/                 Document (document/), Workbook, metadata, undo
                          history
@@ -493,7 +494,8 @@ the methods to include, their names and parameters are reviewed in #198.
 - `Column`: one column of a frame, with per-column methods (statistics, …).
   Frame-level methods are separate.
 - `Expr`: a formula as a tree of operations, built with operators,
-  methods and functions grouped in modules (decisions 77–87):
+  methods and functions grouped in modules (decisions 77–93): `math`,
+  `stats`, `norm`, `text`, `date`, `list`, `structs`;
   `math::sqrt(col("a") * col("a") + col("b") * col("b"))`. It is applied
   with `df.apply_formula(name, expr, Invalid::Nan)` (in place of a column
   of that name, or added at the end) or `df.filter(expr)`, and evaluated
