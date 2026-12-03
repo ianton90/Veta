@@ -66,6 +66,7 @@
   "ERR_FORMULA_NEEDS_DATE_TIME": "{what} necesita una fecha u hora, no {data_type}",
   "ERR_FORMULA_NEEDS_NUMBER": "{what} necesita un número, no {data_type}",
   "ERR_FORMULA_NEEDS_TEXT": "{what} necesita texto, no {data_type}",
+  "ERR_FORMULA_NEEDS_WHOLE_NUMBER": "{what} necesita un número entero, no {data_type}",
   "ERR_FORMULA_NOT_NUMBER": "{text} no es un número",
   "ERR_FORMULA_NO_RESULT": "fila {row}: {function} no tiene resultado",
   "ERR_FORMULA_TOO_DEEP": "la expresión está anidada demasiado (más de {max} niveles)",

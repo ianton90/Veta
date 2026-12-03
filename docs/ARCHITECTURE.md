@@ -80,7 +80,8 @@ veta-core/src/
                          checks), types.rs (which types go together),
                          arith.rs (+ - * / %), logic.rs (comparisons,
                          is_in, & | ^ !), nulls.rs (is_null, fill_null,
-                         fill_nan, when, cast)
+                         fill_nan, when, cast), math.rs (the math
+                         module), tests/ (one file per module)
   model/                 Document (document/), Workbook, metadata, undo
                          history
   controller/            the only way to change a Document

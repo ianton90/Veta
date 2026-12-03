@@ -14,6 +14,8 @@ use super::*;
 use crate::error::{Error, ErrorCode};
 use crate::frame::Null;
 
+mod math;
+
 /// a: 7, -7, 0, null (int32); b: 2, 2, 0, 5; x: 1.5, NaN, -2, null;
 /// s: "ES", "FR", null, "PT"; t: true, false, null, true.
 fn batch() -> RecordBatch {
@@ -68,6 +70,11 @@ fn ints(expr: impl Into<Expr>) -> Vec<Option<i64>> {
 
 fn floats(expr: impl Into<Expr>) -> Vec<Option<f64>> {
     eval(expr).as_primitive::<Float64Type>().iter().collect()
+}
+
+/// The first value, a decimal.
+fn one(expr: impl Into<Expr>) -> f64 {
+    floats(expr)[0].unwrap()
 }
 
 fn bools(expr: impl Into<Expr>) -> Vec<Option<bool>> {

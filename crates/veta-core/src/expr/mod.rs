@@ -30,6 +30,7 @@
 mod arith;
 mod function;
 mod logic;
+pub mod math;
 mod nulls;
 mod types;
 

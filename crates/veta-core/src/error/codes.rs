@@ -97,6 +97,7 @@ error_codes! {
     FormulaNeedsDateTime => "{what} needs a date or time, not {data_type}",
     FormulaNeedsNumber => "{what} needs a number, not {data_type}",
     FormulaNeedsText => "{what} needs text, not {data_type}",
+    FormulaNeedsWholeNumber => "{what} needs a whole number, not {data_type}",
     FormulaNoResult => "row {row}: {function} has no result",
     FormulaNotNumber => "{text} is not a number",
     FormulaTooDeep => "the expression is nested too deeply (more than {max} levels)",
