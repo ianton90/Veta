@@ -45,11 +45,12 @@ fn rescaling() {
         &floats(robust(col("b"), Spread::Mad)),
         &[Some(0.0), Some(0.0), Some(-2.0), Some(3.0)],
     );
-    // Blom's normal scores keep the order and are symmetric.
-    let scores = floats(normal_scores(col("b")));
+    // Blom's normal scores keep the order and are symmetric; the tied 2s
+    // share rank 2.5, the middle.
+    let scores = floats(rank_normal(col("b")));
     near(
         &scores,
-        &[Some(-0.2993), Some(-0.2993), Some(-1.0491), Some(1.0491)],
+        &[Some(0.0), Some(0.0), Some(-1.0491), Some(1.0491)],
     );
 }
 

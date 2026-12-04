@@ -169,17 +169,27 @@ impl Function for Diff {
     }
 }
 
-/// The place of each value, or its percent rank.
-#[derive(Debug)]
-pub(super) struct Rank {
-    pub(super) percent: bool,
+/// How [`Rank`] places equal values and what it gives.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Ranking {
+    /// Equal values share the lowest place (1, 2, 2, 4).
+    Min,
+    /// Equal values share the average of their places (1, 2.5, 2.5, 4).
+    Average,
+    /// `(min rank − 1) / (values − 1)`.
+    Percent,
 }
+
+/// The place of each value, as [`Ranking`] says.
+#[derive(Debug)]
+pub(super) struct Rank(pub(super) Ranking);
 
 impl Function for Rank {
     fn name(&self) -> &str {
-        match self.percent {
-            true => "percent_rank",
-            false => "rank",
+        match self.0 {
+            Ranking::Min => "rank",
+            Ranking::Average => "average_rank",
+            Ranking::Percent => "percent_rank",
         }
     }
 
@@ -188,9 +198,9 @@ impl Function for Rank {
         if !RowConverter::supports_fields(&[SortField::new(t.clone())]) {
             return Err(cant_compare(t, t));
         }
-        Ok(match self.percent {
-            true => DataType::Float64,
-            false => DataType::Int64,
+        Ok(match self.0 {
+            Ranking::Min => DataType::Int64,
+            Ranking::Average | Ranking::Percent => DataType::Float64,
         })
     }
 
@@ -206,29 +216,35 @@ impl Function for Rank {
         let rows = converter.convert_columns(std::slice::from_ref(x))?;
         let mut order: Vec<usize> = (0..x.len()).filter(|&i| x.is_valid(i)).collect();
         order.sort_by(|&a, &b| rows.row(a).cmp(&rows.row(b)));
-        let mut ranks: Vec<Option<i64>> = vec![None; x.len()];
-        for (k, &i) in order.iter().enumerate() {
-            ranks[i] = Some(match k > 0 && rows.row(order[k - 1]) == rows.row(i) {
-                true => ranks[order[k - 1]].unwrap_or(1),
-                false => k as i64 + 1,
-            });
-        }
-        Ok(match self.percent {
-            false => Arc::new(Int64Array::from(ranks)),
-            true => {
-                let n = order.len() as f64;
-                Arc::new(
-                    ranks
-                        .into_iter()
-                        .map(|r| {
-                            r.map(|r| match n > 1.0 {
-                                true => (r as f64 - 1.0) / (n - 1.0),
-                                false => 0.0,
-                            })
-                        })
-                        .collect::<Float64Array>(),
-                )
+        // Each run of equal values, as places `first..=last` from 1.
+        let mut places: Vec<Option<(usize, usize)>> = vec![None; x.len()];
+        let mut start = 0;
+        while start < order.len() {
+            let mut end = start + 1;
+            while end < order.len() && rows.row(order[end]) == rows.row(order[start]) {
+                end += 1;
             }
+            for &i in &order[start..end] {
+                places[i] = Some((start + 1, end));
+            }
+            start = end;
+        }
+        let n = order.len() as f64;
+        Ok(match self.0 {
+            Ranking::Min => Arc::new(Int64Array::from_iter(
+                places.into_iter().map(|p| p.map(|(first, _)| first as i64)),
+            )),
+            Ranking::Average => Arc::new(Float64Array::from_iter(
+                places
+                    .into_iter()
+                    .map(|p| p.map(|(first, last)| (first + last) as f64 / 2.0)),
+            )),
+            Ranking::Percent => Arc::new(Float64Array::from_iter(places.into_iter().map(|p| {
+                p.map(|(first, _)| match n > 1.0 {
+                    true => (first as f64 - 1.0) / (n - 1.0),
+                    false => 0.0,
+                })
+            }))),
         })
     }
 }

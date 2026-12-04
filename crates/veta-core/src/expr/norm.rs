@@ -1,6 +1,7 @@
 //! Normalisation (decision 80): rescaling a column by its own statistics
 //! (`zscore`, `min_max`, `robust`…), a row of values to unit length
-//! (`unit`), and power transforms (`box_cox`, `yeo_johnson`).
+//! (`unit`), power transforms (`box_cox`, `yeo_johnson`), and ranks made
+//! normal (`rank_normal`).
 //!
 //! ```no_run
 //! # use veta_core::expr::{col, norm};
@@ -99,12 +100,14 @@ pub fn yeo_johnson(x: impl Into<Expr>, lambda: impl Into<Expr>) -> Expr {
     real2("yeo_johnson", yeo_johnson_of, x, lambda)
 }
 
-/// The value the normal distribution gives its rank (Blom: the
-/// `(rank − 3/8) / (n + 1/4)` quantile): a column made normal, keeping the
-/// order.
-pub fn normal_scores(x: impl Into<Expr>) -> Expr {
+/// The rank-based inverse normal transform ("normal scores" in SPSS, SAS
+/// and Minitab): each value replaced by where its rank falls on the
+/// standard normal curve, Blom's `(rank − 3/8) / (n + 1/4)` quantile. Any
+/// column comes out normal, in the same order; equal values share the
+/// average of their ranks.
+pub fn rank_normal(x: impl Into<Expr>) -> Expr {
     let x = x.into();
-    let at = (stats::rank(x.clone()) - 0.375) / (x.count() + 0.25);
+    let at = (stats::average_rank(x.clone()) - 0.375) / (x.count() + 0.25);
     inv_cdf(at, normal(0.0, 1.0))
 }
 

@@ -33,7 +33,7 @@ use crate::stats::Stat;
 
 use across::{Across, Of};
 pub(in crate::expr) use across::{all_whole, list_parts};
-use running::{Cum, Diff, Rank, Rolling};
+use running::{Cum, Diff, Rank, Ranking, Rolling};
 use total::{Pair, Total};
 
 pub use dist::{
@@ -262,13 +262,20 @@ pub fn pct_change(x: impl Into<Expr>, n: i64) -> Expr {
 /// lowest place (1, 2, 2, 4), as Excel's `RANK.EQ` ascending and SQL's
 /// `RANK`. Nulls get none.
 pub fn rank(x: impl Into<Expr>) -> Expr {
-    Expr::call(Rank { percent: false }, vec![x.into()])
+    Expr::call(Rank(Ranking::Min), vec![x.into()])
 }
 
 /// `(rank − 1) / (values − 1)`: 0 for the smallest, 1 for the largest, as
 /// SQL's `PERCENT_RANK`.
 pub fn percent_rank(x: impl Into<Expr>) -> Expr {
-    Expr::call(Rank { percent: true }, vec![x.into()])
+    Expr::call(Rank(Ranking::Percent), vec![x.into()])
+}
+
+/// The place of the value, smallest first, from 1; equal values share the
+/// average of their places (1, 2.5, 2.5, 4), as Excel's `RANK.AVG`
+/// ascending. Nulls get none.
+pub(in crate::expr) fn average_rank(x: impl Into<Expr>) -> Expr {
+    Expr::call(Rank(Ranking::Average), vec![x.into()])
 }
 
 fn rolling(of: Of, x: impl Into<Expr>, window: usize) -> Expr {
