@@ -258,19 +258,6 @@ pub fn preview_csv(path: &Path, options: &CsvOptions, rows: usize) -> Result<Csv
     })
 }
 
-/// Imports a CSV file as a new, unsaved document, with a report of the
-/// values that didn't fit their column's type. Results larger than
-/// `memory_budget` bytes stay on disk and are paged.
-pub fn import_csv(
-    path: &Path,
-    options: &CsvOptions,
-    memory_budget: usize,
-    progress: &mut dyn FnMut(f32) -> bool,
-) -> Result<(Document, ImportReport)> {
-    let (source, report) = read_csv_data(path, options, memory_budget, progress)?;
-    Ok((Document::imported(file_name(path), source), report))
-}
-
 /// Reads a CSV file into memory, or into a paged temporary file when it
 /// comes to more than `memory_budget` bytes, with a report of the values
 /// that didn't fit their column's type.

@@ -8,18 +8,6 @@ use crate::plan::Output;
 
 // Export.
 
-/// Writes the pipeline's output to `target` in `format`.
-pub fn export(
-    output: &Pipeline,
-    target: &Path,
-    format: &ExportFormat,
-    progress: &mut dyn FnMut(f32) -> bool,
-) -> Result<()> {
-    let (replacement, file) = crate::files::replace::Replacement::create(target)?;
-    write_export(output, file, format, progress)?;
-    replacement.commit()
-}
-
 pub(crate) fn write_export(
     output: &impl Output,
     file: File,

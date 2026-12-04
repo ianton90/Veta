@@ -3,35 +3,31 @@
 ## Overview
 
 ```
-                ┌──────────────┐     ┌──────────────┐
-   Views        │  veta-gui    │     │  veta-cli    │
-                │  (iced)      │     │  (clap)      │
-                └──────┬───────┘     └──────┬───────┘
-                       │  Commands          │  Commands
-                ┌──────▼────────────────────▼───────┐
-   Controller   │  veta-core::controller             │
-                │  validates + applies commands,     │
-                │  records undo/redo history         │
-                └──────┬─────────────────────────────┘
-                ┌──────▼─────────────────────────────┐
-   Model        │  veta-core::model                  │
-                │  Document = Source + Steps +       │
-                │  Metadata + WriterSettings         │
-                └──────┬─────────────────────────────┘
-                ┌──────▼─────────────────────────────┐
-   Storage      │  veta-core::files                  │
-                │  parquet read (in-memory / paged), │
-                │  parquet write, CSV/JSON import/   │
-                │  export, recipes                   │
-                └────────────────────────────────────┘
+                ┌──────────────────┐     ┌──────────────┐
+   Front ends   │  veta-gui (iced) │     │  veta-cli    │
+                │  Document: a     │     │  (clap)      │
+                │  frame, Commands │     │              │
+                └──────┬───────────┘     └──────┬───────┘
+                       │  DataFrame methods     │
+                ┌──────▼────────────────────────▼───────┐
+   Core         │  veta-core: DataFrame                 │
+                │  steps as a chain of nodes (plan/),   │
+                │  operations (ops/, expr/), history,   │
+                │  statistics, recipes                  │
+                └──────┬────────────────────────────────┘
+                ┌──────▼────────────────────────────────┐
+   Storage      │  veta-core::sources, files            │
+                │  Parquet read (in memory / as needed),│
+                │  Parquet write, CSV/JSON, temp files  │
+                └───────────────────────────────────────┘
 ```
 
 ## Workspace layout
 
 ```
 crates/
-  veta-core/   library: model, controller, io, steps, stats. No UI deps, no
-               user-facing wording or translation (decision 53).
+  veta-core/   library: DataFrame, its steps, statistics, files. No UI deps,
+               no user-facing wording or translation (decision 53).
   veta-fmt/    library: display formatting shared by the GUI and the CLI.
   veta-gui/    library: iced application (views + message → command mapping).
   veta-cli/    library: clap definitions + command runners.
@@ -39,8 +35,9 @@ crates/
   veta-testkit/ dev-only: Parquet fixture generators, temp dirs.
 ```
 
-`veta-core` never depends on `iced` or `clap`. Everything that the GUI can do
-to a file is a `Command` in core, so the CLI gets it for free.
+`veta-core` never depends on `iced` or `clap`. Everything the GUI does to a
+file is a `DataFrame` method in core, so the CLI and other Rust code can do
+it too.
 
 ## File map
 
@@ -50,14 +47,14 @@ starts with a `//!` comment saying what it is for.
 
 ```
 veta-core/src/
-  lib.rs                 module list; short paths (io, command, rows, …)
+  lib.rs                 module list; short paths (io, display, …)
   error/                 Error; rejected input as Invalid { code, args,
                          cause } built with invalid!(Code, name = value);
                          codes.rs: ErrorCode and each code's English
   parallel.rs            independent work on all cores
   memory.rs              the memory budget (half of RAM by default)
   profile.rs             timings of the parts of a pass (VETA_PROFILE=1)
-  frame/                 the new core (#196): DataFrame (sources, modes,
+  frame/                 DataFrame (sources, modes,
                          inspecting, row and column methods), Column,
                          write.rs (Parquet, CSV, JSON), history.rs (undo,
                          redo), steps.rs (list as Ops, edit, move,
@@ -99,40 +96,23 @@ veta-core/src/
                          and functions.rs turn it into an Expr,
                          print.rs writes one back),
                          tests/ (one file per module)
-  model/                 Document (document/), Workbook, metadata, undo
-                         history
-  controller/            the only way to change a Document
-    command.rs           the Command enum (AddStep adds any step)
-    mod.rs               execute / amend / undo / redo, settle (after a
-                         full pass); plan() hands each command
-                         to its area: cells, nested, metadata, steps
-                         (adding steps; columns.rs renames), rows.rs
-                         (rows by place, for the GUI and the CLI)
-  steps/                 Step, Pipeline (lazy evaluation), transform.rs
-                         (the Transform trait every kind of step
-                         implements, and the one match over Step),
-                         read.rs (caches, then the step's transform),
-                         level (shape after a step), full passes
-                         (compute: the job a transform's pass runs on),
-                         checkpoints (temporary files, private temp
-                         folder), cell edits, row steps
-  transforms/            what steps do: cast/, filter/, sort/ (in memory,
-                         and buckets.rs for paged files), fill, text,
-                         split (and merge), columns (add, remove, keep,
-                         rename, move, remove if empty), nested/ (values;
-                         steps.rs: expand, explode, collect, combine,
-                         fields)
-  formulas/              custom column expressions: parser, eval, functions
+  model/                 file metadata and writer settings
+  transforms/            kernels the operations call: cast/, sort/ (in
+                         memory, and buckets.rs for input not in memory),
+                         fill, text, split (and merge), nested/
   stats/                 column statistics (summary.rs)
-  files/                 parquet.rs (open, save), source/ (in memory /
-                         paged), writer/ (parallel Parquet writer),
-                         replace.rs (write beside a file, rename over it),
-                         recipe/ (JSON), convert/ (CSV, JSON, encodings,
-                         export)
+  files/                 parquet.rs (footer: metadata, writer settings,
+                         layout; writing), source/ (in memory / paged),
+                         temp.rs (temporary files, private temp folder),
+                         writer/ (parallel Parquet writer), replace.rs
+                         (write beside a file, rename over it), convert/
+                         (CSV, JSON, encodings, export)
   values/                display/ (cell text, types, paths), node (one
                          value and its children, at any depth), parse/
                          (text to values, nested edits), clipboard
-veta-core/tests/         integration tests: workflows, recipes, large
+veta-core/tests/         integration tests through the public API: one
+                         file per area (frame, rows, columns, formula,
+                         history, lazy, stats), workflows, recipes, large
                          files, import/export, edge files
 
 veta-gui/src/
@@ -223,45 +203,53 @@ path through one `Message::Step` handler (`app/steps.rs`) and
 is a formula, a removal and a move). Cancelling a running step undoes the
 change that added it.
 
-## MVC mapping
+## Layers
 
 iced uses the Elm architecture (`state`, `update(message)`, `view(state)`).
-We map it onto MVC as follows:
 
-- **Model** (`veta-core::model`): `Workbook` (open documents) and `Document`.
-  Plain data, no I/O side effects beyond reading through `io`.
-- **Controller** (`veta-core::controller`): the only way to change a
-  `Document`. Takes a `Command`, validates it, applies it, pushes it onto the
-  undo history. Returns an error or a change summary.
-- **View**:
-  - GUI: iced `view` functions render the model. iced `Message`s that change
-    data are translated to `Command`s and sent to the controller; messages
-    that only affect presentation (scroll position, selection, open ribbon
-    tab, theme, zoom) change GUI state only: `App` (`app/state.rs`) and each
-    tab's `GridView`.
-  - CLI: each subcommand builds one or more `Command`s, runs them through
-    the controller and prints the result.
+- **Core** (`veta-core`): `DataFrame`. Every change is a method that returns
+  a new frame (see "Core" below); the core has no notion of an open file,
+  a window or a selection.
+- **GUI** (`veta-gui`): `Document` (`document/`) holds a lazy frame with
+  history and the file it came from; every change the GUI makes to data is
+  a `Command` it runs on the frame. `Workbook` keeps the open documents.
+  iced `Message`s that change data become `Command`s; messages that only
+  affect presentation (scroll position, selection, open ribbon tab, theme,
+  zoom) change GUI state only: `App` (`app/state.rs`) and each tab's
+  `GridView`.
+- **CLI** (`veta-cli`): each subcommand reads a file, calls the methods and
+  writes the result.
 
-## Document model
+## GUI document
 
 ```
 Document
 ├── path: Option<PathBuf>       // where it is saved; None for new/imported
-├── source_file                 // the file the data is read from, and how
-├── pipeline: Pipeline          // the source (a DataSource) and the steps
-├── info, footer                // the file's layout and Parquet footer
-├── metadata: FileMetadata      // key/value metadata, created_by, ...
-├── writer: WriterSettings      // row group size, compression, encodings...
-├── history: History            // undo/redo stacks of Changes
+├── imported: Option<String>    // name shown until first saved
+├── frame: DataFrame            // lazy, with history: source + steps
+├── base: usize                 // the frame's first steps (the source and
+│                               // its settings): not shown, not undone
+├── saved: Option<DataFrame>    // the frame as last opened or saved
+├── steps: Vec<Op>              // the steps after base, as shown
 └── revision                    // bumped when the data shown may change
 ```
+
+The file's metadata and writer settings are the frame's (`metadata()`,
+`writer_settings()`); changing them is a step. A step that needs its whole
+input (filter, sort, fill down) leaves the document `Computing` until the
+app runs it on a worker thread (`ComputeJob`); the grid shows the output
+of the steps before it. A step that no longer fits after a change in the
+middle is `Broken`, with its error.
+
+## Storage
 
 ### DataSource
 - A trait (`files/source/`): schema, row count, `read(range)`, and
   `read_columns(range, names)` for sources that store columns apart.
-- `MemorySource` when the file decodes to no more than the memory budget
-  (checked while reading: the footer's sizes aren't trusted, #157).
-- `PagedSource` otherwise: chunks of 64K rows within row groups, decoded on
+- A Parquet file read eagerly is read into memory when it decodes to no
+  more than the memory budget (checked while reading: the footer's sizes
+  aren't trusted, #157).
+- `PagedSource` otherwise, and for lazy reads: chunks of 64K rows within row groups, decoded on
   demand into an LRU cache of a quarter of the budget, the columns of a
   chunk decoded on several cores.
 - Both binaries use `mimalloc` as their allocator (decision 46): with the
@@ -269,7 +257,8 @@ Document
   several times slower. Only visible on Windows.
 - The memory budget (`memory.rs`) defaults to half of RAM; Settings and the
   CLI's `--memory` change it.
-- Paged sorts sort by key range (`transforms/sort/buckets.rs`): sampled
+- Sorts of input not held in memory sort by key range
+  (`transforms/sort/buckets.rs`): sampled
   keys cut the range into buckets of ~48 MB, rows go to their bucket as
   they are read, and buckets are sorted on all cores and come out in order
   (no merge). Buckets stay in memory when the input fits half the budget,
@@ -278,13 +267,13 @@ Document
   whenever they hold a quarter of the budget.
 - Full passes and saves (save, filter, stats, CSV/JSON export) read the
   output in pieces of 1M rows, several at once on all cores
-  (`Pipeline::read_parallel`, results in order); the paged source keeps a
+  (`Node::read_parallel`, results in order); the paged source keeps a
   reader per piece being read and shares the cores between them. The writer
   gathers each row group and encodes every column chunk as a task on a
   pool of threads, several row groups at once (up to 1/8 of the memory
   budget), so few or uneven columns still use all cores.
 
-### Translations
+## Translations
 - Translation is the front end's job (decision 53): `veta-core` speaks
   plain English, codes and enums, and another app using it brings its own
   translations.
@@ -295,7 +284,7 @@ Document
   texts with `{n}` placeholders. Missing texts fall back to en-GB, then to
   the tag.
 - `i18n/model.rs` names the model's values in the app's language: step
-  names (from the `Step` data; the core has no step names),
+  names (from the `Op`s; the core has no step names),
   filter / text / on-error options (`Labeled<T>` for pick lists), value
   summaries and the import report.
 - Errors from the core are codes with values (`Error::Invalid`); the GUI
@@ -308,63 +297,14 @@ Document
   list it in `i18n/mod.rs`. Tests check every file has every tag and every
   tag in the code has a text.
 
-### Steps
-Every data change is a `Step`, Power Query style:
+## Saving
 
-- Cell edits: consecutive edits collapse into one `EditCells` step holding a
-  sparse map `(row, column) → value`.
-- Row/column changes: `InsertRows`, `DeleteRows`, `AddColumn`,
-  `KeepColumns`, `RemoveColumns`, `RenameColumn`, `MoveColumn`,
-  `RemoveEmptyColumn`.
-- Transformations: `Cast`, `Filter`, `Sort`, `Replace`, `FormatText`,
-  `Fill`, `Split`, `Merge`, `CustomColumn` (formulas).
-- Nested values: `ExpandStruct`, `ExplodeList`, `AddField`, `RemoveField`,
-  `CollectList`, `CombineStruct`.
-
-Each step transforms the output of the previous one. Each kind of step
-answers for itself through the `Transform` trait (`steps/transform.rs`):
-the shape after it (checking it), how to read a window of its output (by
-default, computing it on the same window of its input), whether it needs
-a full pass and that pass, whether it refers to rows by position, and
-whether a column's values pass through it unchanged (so the file's footer
-statistics still hold). The
-pipeline only delegates, through `Step::with_transform`, the one match
-over every kind of step. A new kind of step needs its `Step` variant and
-transform, its recipe form (`files/recipe/`), its names (GUI
-`i18n/model.rs`, CLI `names.rs`) and, to edit it, a `StepDialog`.
-
-A list of steps saved
-as JSON (`files/recipe/`, a `type` and `settings` per step) is a recipe the
-GUI and the CLI can replay.
-
-Reads of some columns (filter tests, statistics, sort keys) read only what
-those columns need, down to the file: rows map through row steps, names
-through renames, and columns a step doesn't compute pass through it; a
-column a step computes (a formula, a cast) needs that step's whole input.
-
-Evaluation is lazy and windowed: to display rows `a..b` the steps are
-evaluated only for that window when each is row-preserving (map-like) or
-knows where its rows come from (insert / delete rows). Steps that need a
-full pass cache their result: a filter its kept row ranges, sort, fill,
-collect and explode a materialized source (in memory, or a temporary
-Parquet file for paged documents). Paged sorts are external (see
-DataSource).
-
-### Undo/redo
-The controller turns each `Command` into a `Change` that knows how to apply
-and revert itself (e.g. with the previous value of an edited cell, or the
-removed step). `History` keeps applied changes on the undo stack; undoing
-moves them to the redo stack. Merging consecutive cell edits into one step
-is undone one edit at a time.
-
-### Saving
-- Data is produced by streaming the evaluated steps piece by piece into the
-  writer, so large files never need to fit in memory. Steps still waiting
-  for a full pass are computed first; a last filter or sort writes its
-  output as it produces it.
-- `WriterSettings` is read from the source file's metadata on open (row group
-  size, per-column compression/encoding, dictionary, statistics, page size,
-  format version) and reused on save. New documents get defaults.
+- `write_parquet` streams the frame's output piece by piece into the
+  writer, so large files never need to fit in memory; steps still pending
+  run first.
+- `WriterSettings` is read from the source file's footer (row group size,
+  per-column compression/encoding, dictionary, statistics, page size,
+  format version) and reused on save. New frames get defaults.
 - `ParallelWriter` (`files/writer.rs`) encodes column chunks on all cores.
   It opens the file once the first row group is gathered and turns the
   dictionary off for plain columns whose distinct values there outgrow the
@@ -374,10 +314,10 @@ is undone one edit at a time.
   target's permissions (`files/replace.rs`, #162); the original is still
   being read during the write. A target that is a link is replaced where
   it points.
-  Steps and undo history survive the save: the document keeps reading its
+  Steps and undo history survive the save: a frame keeps reading its
   source data from the old file through the open handle (or from memory),
   so undoing past the save works. The old file's disk space is freed when
-  the document is closed.
+  no frame uses it.
 
 ## GUI layout
 
@@ -474,35 +414,10 @@ a step that fails stops `apply`, naming it, before anything is written.
 - `veta-gui`: tests drive `App::update` with messages, as the window would;
   visual checks are screenshots under Xvfb (see `CLAUDE.md`).
 
-## Step status
+## Core
 
-Steps are evaluated in order until one fails or needs a full pass over its
-input (filter, sort, fill). The pipeline's status is `Ready`, `Computing
-{ step }` or `Broken { step, error }`; the document shows the output of the
-last evaluated step. Changing a step in the middle (`RemoveStep`, `MoveStep`,
-`ReplaceStep`) keeps the evaluated steps before it and re-evaluates the rest;
-later steps that no longer apply are marked broken. Adding steps and saving
-need status `Ready`. The GUI warns before changing a step when later steps
-refer to rows by position (cell edits, row insert/delete).
-
-## Full passes
-
-A step needing a full pass leaves the pipeline `Computing`. `compute_job()`
-detaches a `ComputeJob` (a pipeline clone) that runs on a worker thread,
-reading its input in batches (the filter in 1M-row pieces on all cores) and
-reporting progress; its result is a cache (kept row ranges for filters; a
-materialized source for sort, fill, collect and explode) that
-`install()` stores if the steps are unchanged (checked by step ids, the job's
-`key`). The GUI runs one job at a time after every update, drops a job whose
-key went stale, and cancelling undoes the change that started it. Saving
-computes pending steps itself.
-
-## Core rewrite (target design)
-
-`veta-core` is being rewritten (#196) into a library that Rust code imports
-like a polars or pandas script. The current code is replaced area by area on
-`dv`, with no wrappers around it. This section is the design agreed in #197;
-the methods to include, their names and parameters are reviewed in #198.
+`veta-core` is a library that Rust code imports like a polars or pandas
+script (#196): the design agreed in #197, the methods reviewed in #198.
 
 ### Objects
 

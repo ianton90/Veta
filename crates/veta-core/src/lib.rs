@@ -1,11 +1,9 @@
-//! Veta core: model, controller and storage. Has no UI dependencies; the GUI
-//! and the CLI are thin layers on top of it. See `docs/ARCHITECTURE.md`.
+//! Veta core: data frames, their steps, and storage. Has no UI dependencies;
+//! the GUI and the CLI are thin layers on top of it. See `docs/ARCHITECTURE.md`.
 
-pub mod controller;
 pub mod error;
 pub mod expr;
 pub mod files;
-pub mod formulas;
 pub mod frame;
 pub mod memory;
 pub mod model;
@@ -16,15 +14,12 @@ pub mod profile;
 pub mod recipe;
 mod sources;
 pub mod stats;
-pub mod steps;
 pub mod transforms;
 pub mod values;
 
 // Short paths for the modules the GUI and CLI use most.
-pub use controller::{command, rows};
 pub use files::parquet as io;
 pub use files::{convert, source};
-pub use model::history;
 pub use values::{clipboard, display};
 
 /// Version information. See `docs/RELEASING.md`.
@@ -42,7 +37,6 @@ pub mod version {
 
 /// The Arrow crate used by core, re-exported so front ends use the same version.
 pub use arrow;
-pub use command::Command;
 pub use display::PathPart;
 pub use error::{Error, Result};
 pub use expr::Invalid;
@@ -51,11 +45,9 @@ pub use frame::{
     Column, ColumnRef, DataFrame, Fill, IntoValue, Null, Order, ReplaceOptions, read_csv,
     read_json, read_parquet,
 };
-pub use io::{OpenOptions, SaveJob, SaveResult};
 pub use model::{
     ColumnSettings, Compression, Encoding, FormatVersion, StatisticsLevel, WriterSettings,
 };
-pub use model::{Document, DocumentId, Workbook};
 pub use ops::{Columns, Keep};
 pub use plan::{Progress, Rows, Task};
 pub use source::SourceMode;

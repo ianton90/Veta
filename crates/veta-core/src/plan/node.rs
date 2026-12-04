@@ -10,13 +10,13 @@ use arrow::compute::{concat_batches, take_record_batch};
 use arrow::datatypes::{Field, Schema, SchemaRef};
 use arrow::record_batch::{RecordBatch, RecordBatchOptions};
 
+use super::PASS_ROWS;
 use super::progress::{Progress, Task};
 use super::step::{Col, Context, Effect, FileSettings, Step};
 use super::store::Table;
 use crate::error::{Error, Result, invalid};
 use crate::expr::Groups;
 use crate::source::{DataSource, MemorySource};
-use crate::steps::compute::PASS_ROWS;
 
 /// Rows per piece of a pass read on several threads.
 const UNIT_ROWS: usize = 16 * PASS_ROWS;

@@ -13,11 +13,11 @@ use arrow::row::{RowConverter, SortField};
 
 use super::Columns;
 use crate::error::{Result, invalid};
+use crate::plan::MAX_INSERT_ROWS;
+use crate::plan::PASS_ROWS;
 use crate::plan::store::Table;
 use crate::plan::{Context, Effect, Node, Planned, Rows, Selection, Step, Task};
 use crate::recipe::Op;
-use crate::steps::MAX_INSERT_ROWS;
-use crate::steps::PASS_ROWS;
 use crate::transforms::nested::{collect_fields, collect_groups, group_starts};
 use crate::transforms::sort::{Sort, SortKey, Sorter, sort_external, sort_in_memory};
 

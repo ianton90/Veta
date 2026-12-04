@@ -3,9 +3,9 @@
 //! lengths, computed in one streaming pass over the document's output.
 //!
 //! Distinct values are counted exactly (by 64-bit hash) up to
-//! [`EXACT_DISTINCT_LIMIT`] values, then estimated with HyperLogLog. For a
-//! file with no steps, [`quick_stats`] reads nulls, min and max from the
-//! Parquet footer without touching the data.
+//! [`EXACT_DISTINCT_LIMIT`] values, then estimated with HyperLogLog.
+//! [`quick_stats`] reads nulls, min and max from a Parquet footer without
+//! touching the data.
 
 use arrow::array::{Array, ArrayRef};
 use arrow::datatypes::{DataType, SchemaRef};
@@ -615,11 +615,13 @@ mod tests {
 
     #[test]
     fn quick_stats_agree_with_a_full_pass() {
-        use crate::{Document, OpenOptions};
+        use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions};
         let dir = veta_testkit::TempDir::new();
         let path = dir.join("m.parquet");
         veta_testkit::fixtures::mixed_settings(&path);
-        let doc = Document::open(&path, OpenOptions::default()).unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        let reader = ArrowReaderMetadata::load(&file, ArrowReaderOptions::new()).unwrap();
+        let quick = |column| quick_stats(reader.metadata(), reader.schema(), column);
         let frame = crate::read_parquet(&path, false).unwrap();
         let full = StatsJob::new(frame, vec![])
             .unwrap()
@@ -629,65 +631,16 @@ mod tests {
             .iter()
             .zip([&full[0], &full[1], &full[3]])
         {
-            let quick = doc.quick_stats(column).unwrap();
+            let quick = quick(column).unwrap();
             assert_eq!(
                 (quick.count, quick.nulls, &quick.min, &quick.max),
                 (stats.count, stats.nulls, &stats.min, &stats.max),
                 "{column}"
             );
         }
-        assert!(doc.quick_stats("name").unwrap().min.is_none());
+        assert!(quick("name").unwrap().min.is_none());
         assert!(full[3].max.is_none(), "booleans have no range");
         // Written without statistics.
-        assert!(doc.quick_stats("score").is_none());
-    }
-
-    #[test]
-    fn quick_stats_through_steps_that_keep_values() {
-        use crate::steps::{Condition, Filter, FilterOp, Sort, SortKey, Step};
-        use crate::{Command, Document, OpenOptions, controller::execute};
-        let dir = veta_testkit::TempDir::new();
-        let path = dir.join("m.parquet");
-        veta_testkit::fixtures::mixed_settings(&path);
-        let mut doc = Document::open(&path, OpenOptions::default()).unwrap();
-        let before = doc.quick_stats("id").unwrap();
-        let add = |doc: &mut Document, step| execute(doc, Command::AddStep(step)).unwrap();
-        add(
-            &mut doc,
-            Step::RenameColumn {
-                from: "id".into(),
-                to: "key".into(),
-            },
-        );
-        add(&mut doc, Step::InsertRows { at: 0, count: 5 });
-        let sort = Sort {
-            keys: vec![SortKey {
-                column: "name".into(),
-                descending: false,
-                nulls_first: false,
-            }],
-        };
-        add(&mut doc, Step::Sort(sort));
-        doc.compute_all().unwrap();
-        let quick = doc.quick_stats("key").unwrap();
-        assert_eq!(quick.column, "key");
-        assert_eq!(
-            (quick.count, quick.nulls),
-            (before.count + 5, before.nulls + 5)
-        );
-        assert_eq!(quick.max, before.max);
-        // A filter may drop values: no footer stats.
-        let filter = Filter {
-            conditions: vec![Condition {
-                column: "flag".into(),
-                op: FilterOp::IsNotNull,
-                value: String::new(),
-                case_sensitive: false,
-            }],
-            match_all: true,
-            exclude: false,
-        };
-        add(&mut doc, Step::Filter(filter));
-        assert!(doc.quick_stats("key").is_none());
+        assert!(quick("score").is_none());
     }
 }

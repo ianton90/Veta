@@ -96,17 +96,6 @@ pub fn preview_json(path: &Path, rows: usize) -> Result<RecordBatch> {
     }
 }
 
-/// Imports a JSON file (one object per line, or an array of objects) as a
-/// new, unsaved document. Types are guessed from all objects.
-pub fn import_json(
-    path: &Path,
-    memory_budget: usize,
-    progress: &mut dyn FnMut(f32) -> bool,
-) -> Result<Document> {
-    let source = read_json_data(path, memory_budget, progress)?;
-    Ok(Document::imported(file_name(path), source))
-}
-
 /// Reads a JSON file into memory, or into a paged temporary file when it
 /// comes to more than `memory_budget` bytes.
 pub(crate) fn read_json_data(

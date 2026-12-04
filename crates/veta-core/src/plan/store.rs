@@ -19,8 +19,8 @@ use arrow::ipc::writer::FileWriter;
 use arrow::record_batch::RecordBatch;
 
 use crate::error::Result;
+use crate::files::temp::TempFile;
 use crate::source::{DataSource, SourceMode, project};
-use crate::steps::checkpoint::TempFile;
 
 /// Makes a table's batches again.
 pub(crate) type Rebuild = Box<dyn Fn() -> Result<Vec<RecordBatch>> + Send + Sync>;

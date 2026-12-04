@@ -1,19 +1,35 @@
 //! Tests for CSV and JSON import and export.
 
 use super::*;
+use crate::DataFrame;
 use crate::display::format_batch;
 use veta_testkit::TempDir;
 
-fn cells(doc: &Document) -> Vec<Vec<Option<String>>> {
-    format_batch(&doc.read(0..doc.num_rows()).unwrap()).unwrap()
+fn cells(frame: &DataFrame) -> Vec<Vec<Option<String>>> {
+    format_batch(&frame.rows(0..frame.num_rows().unwrap()).unwrap()).unwrap()
 }
 
-fn types(doc: &Document) -> Vec<DataType> {
-    doc.schema()
+fn types(frame: &DataFrame) -> Vec<DataType> {
+    frame
+        .schema()
         .fields()
         .iter()
         .map(|f| f.data_type().clone())
         .collect()
+}
+
+fn import_csv(path: &Path, options: &CsvOptions) -> Result<(DataFrame, ImportReport)> {
+    let frame = crate::read_csv(path, options.clone())?;
+    let report = frame.import_report().unwrap_or_default();
+    Ok((frame, report))
+}
+
+fn export(frame: &DataFrame, target: &Path, format: &ExportFormat) -> Result<()> {
+    match format {
+        ExportFormat::Csv(options) => frame.write_csv(target, options.clone()),
+        ExportFormat::JsonLines => frame.write_ndjson(target),
+        ExportFormat::JsonArray => frame.write_json(target),
+    }
 }
 
 #[test]
@@ -25,11 +41,7 @@ fn csv_import_guesses_types() {
         "\u{feff}id,name,score,ok,when\n1,Ana,1.5,true,2024-01-02\n2,\"Bo, Jr.\",,false,2024-02-03\n3,Cy,2,true,\n",
     )
     .unwrap();
-    let doc = import_csv(&path, &CsvOptions::default(), 1 << 30, &mut |_| true)
-        .unwrap()
-        .0;
-    assert_eq!(doc.title(), "people.csv");
-    assert!(doc.is_modified() && doc.path().is_none());
+    let doc = import_csv(&path, &CsvOptions::default()).unwrap().0;
     assert_eq!(
         types(&doc),
         [
@@ -66,9 +78,7 @@ fn csv_options_and_type_overrides() {
     // "abc" makes the third column text.
     assert_eq!(preview.schema.field(2).data_type(), &DataType::Utf8);
     options.types = Some(vec![DataType::Utf8, DataType::Utf8, DataType::Float64]);
-    let doc = import_csv(&path, &options, 1 << 30, &mut |_| true)
-        .unwrap()
-        .0;
+    let doc = import_csv(&path, &options).unwrap().0;
     let c = cells(&doc);
     assert_eq!(c[0][1].as_deref(), Some("Café"));
     assert_eq!(c[0][2].as_deref(), Some("1.5"));
@@ -77,7 +87,7 @@ fn csv_options_and_type_overrides() {
     assert_eq!(doc.schema().field(3).name(), "column_3 errors");
     assert_eq!(c[1][3].as_deref(), Some("abc"));
     options.types = Some(vec![DataType::Utf8]);
-    assert!(import_csv(&path, &options, 1 << 30, &mut |_| true).is_err());
+    assert!(import_csv(&path, &options).is_err());
 }
 
 #[test]
@@ -92,7 +102,7 @@ fn invalid_values_are_reported() {
             on_error,
             ..CsvOptions::default()
         };
-        import_csv(&path, &options, 1 << 30, &mut |_| true)
+        import_csv(&path, &options)
     };
     let (doc, report) = run(OnError::ErrorColumn).unwrap();
     let names: Vec<_> = doc
@@ -116,7 +126,7 @@ fn invalid_values_are_reported() {
     // Nothing failed: no error columns.
     let fine = dir.join("fine.csv");
     std::fs::write(&fine, "n\n1\n2\n").unwrap();
-    let (doc, report) = import_csv(&fine, &CsvOptions::default(), 1 << 30, &mut |_| true).unwrap();
+    let (doc, report) = import_csv(&fine, &CsvOptions::default()).unwrap();
     assert_eq!(doc.num_columns(), 1);
     assert!(report.failures.is_empty());
 
@@ -147,12 +157,16 @@ fn csv_converts_straight_to_parquet() {
         .unwrap();
     assert_eq!(report.rows, 3000);
     // The same file as importing and saving.
-    let (mut doc, _) = import_csv(&path, &CsvOptions::default(), 1 << 30, &mut |_| true).unwrap();
+    let (doc, _) = import_csv(&path, &CsvOptions::default()).unwrap();
     let saved = dir.join("saved.parquet");
-    doc.save(Some(saved.clone())).unwrap();
+    doc.write_parquet(&saved, &crate::WriterSettings::default())
+        .unwrap();
     let read = |p: &Path| {
-        let doc = Document::open(p, crate::OpenOptions::default()).unwrap();
-        (doc.schema(), doc.read(0..doc.num_rows()).unwrap())
+        let frame = crate::read_parquet(p, false).unwrap();
+        (
+            frame.schema(),
+            frame.rows(0..frame.num_rows().unwrap()).unwrap(),
+        )
     };
     assert_eq!(read(&target), read(&saved));
 
@@ -195,11 +209,7 @@ fn quote_characters() {
             quote,
             ..CsvOptions::default()
         };
-        cells(
-            &import_csv(&path, &options, 1 << 30, &mut |_| true)
-                .unwrap()
-                .0,
-        )
+        cells(&import_csv(&path, &options).unwrap().0)
     };
     assert_eq!(
         read(Some(b'\'')),
@@ -218,8 +228,6 @@ fn quote_characters() {
             quote: Some(b'\''),
             ..CsvOptions::default()
         },
-        1 << 30,
-        &mut |_| true,
     )
     .unwrap()
     .0;
@@ -229,13 +237,7 @@ fn quote_characters() {
             quote,
             ..CsvExportOptions::default()
         };
-        export(
-            &doc.output().unwrap(),
-            &out,
-            &ExportFormat::Csv(options),
-            &mut |_| true,
-        )
-        .unwrap();
+        export(&doc, &out, &ExportFormat::Csv(options)).unwrap();
         std::fs::read_to_string(&out).unwrap()
     };
     assert_eq!(export_with(Some(b'\'')).lines().nth(1), Some("'x|y'|\"z\""));
@@ -251,14 +253,12 @@ fn large_csv_is_paged_and_cancellable() {
         text.push_str(&format!("{i},row {i}\n"));
     }
     std::fs::write(&path, text).unwrap();
-    let doc = import_csv(&path, &CsvOptions::default(), 1024, &mut |_| true)
-        .unwrap()
-        .0;
-    assert_eq!(doc.source_mode(), crate::SourceMode::Paged);
-    assert_eq!(doc.num_rows(), 200_000);
-    let last = format_batch(&doc.read(199_999..200_000).unwrap()).unwrap();
+    let (data, _) = read_csv_data(&path, &CsvOptions::default(), 1024, &mut |_| true).unwrap();
+    assert_eq!(data.mode(), crate::SourceMode::Paged);
+    assert_eq!(data.num_rows(), 200_000);
+    let last = format_batch(&data.read(199_999..200_000).unwrap()).unwrap();
     assert_eq!(last[0][1].as_deref(), Some("row 199999"));
-    let result = import_csv(&path, &CsvOptions::default(), 1024, &mut |f| f < 0.5);
+    let result = read_csv_data(&path, &CsvOptions::default(), 1024, &mut |f| f < 0.5);
     assert!(matches!(result, Err(Error::Cancelled)));
 }
 
@@ -277,9 +277,9 @@ fn json_lines_and_arrays() {
         "[\n {\"a\": 1, \"b\": \"x\"},\n {\"a\": 2, \"b\": null, \"c\": {\"d\": [1, 2]}}\n]",
     )
     .unwrap();
-    let from_lines = import_json(&lines, 1 << 30, &mut |_| true).unwrap();
-    let from_array = import_json(&array, 1 << 30, &mut |_| true).unwrap();
-    assert_eq!(from_lines.num_rows(), 2);
+    let from_lines = crate::read_json(&lines).unwrap();
+    let from_array = crate::read_json(&array).unwrap();
+    assert_eq!(from_lines.num_rows().unwrap(), 2);
     assert_eq!(cells(&from_lines), cells(&from_array));
     assert!(matches!(
         from_lines.schema().field(2).data_type(),
@@ -288,11 +288,11 @@ fn json_lines_and_arrays() {
     assert_eq!(preview_json(&array, 1).unwrap().num_rows(), 1);
     let tricky = dir.join("t.json");
     std::fs::write(&tricky, r#"[{"s": "a]},{\"b"}]"#).unwrap();
-    let doc = import_json(&tricky, 1 << 30, &mut |_| true).unwrap();
+    let doc = crate::read_json(&tricky).unwrap();
     assert_eq!(cells(&doc)[0][0].as_deref(), Some("a]},{\"b"));
     let bad = dir.join("bad.json");
     std::fs::write(&bad, "[1, 2]").unwrap();
-    assert!(import_json(&bad, 1 << 30, &mut |_| true).is_err());
+    assert!(crate::read_json(&bad).is_err());
 }
 
 #[test]
@@ -300,20 +300,17 @@ fn export_round_trips() {
     let dir = TempDir::new();
     let path = dir.join("m.parquet");
     veta_testkit::fixtures::mixed_settings(&path);
-    let doc = Document::open(&path, crate::OpenOptions::default()).unwrap();
-    let output = doc.output().unwrap();
+    let doc = crate::read_parquet(&path, false).unwrap();
+    let output = doc.clone();
 
     let csv = dir.join("out.csv");
     export(
         &output,
         &csv,
         &ExportFormat::Csv(CsvExportOptions::default()),
-        &mut |_| true,
     )
     .unwrap();
-    let back = import_csv(&csv, &CsvOptions::default(), 1 << 30, &mut |_| true)
-        .unwrap()
-        .0;
+    let back = import_csv(&csv, &CsvOptions::default()).unwrap().0;
     assert_eq!(cells(&back), cells(&doc));
 
     let eu = dir.join("eu.csv");
@@ -322,7 +319,7 @@ fn export_round_trips() {
         decimal: ',',
         ..CsvExportOptions::default()
     };
-    export(&output, &eu, &ExportFormat::Csv(options), &mut |_| true).unwrap();
+    export(&output, &eu, &ExportFormat::Csv(options)).unwrap();
     let text = std::fs::read_to_string(&eu).unwrap();
     assert!(text.lines().nth(2).unwrap().contains(";0,5;"), "{text}");
     let back = import_csv(
@@ -332,8 +329,6 @@ fn export_round_trips() {
             decimal: ',',
             ..CsvOptions::default()
         },
-        1 << 30,
-        &mut |_| true,
     )
     .unwrap()
     .0;
@@ -341,21 +336,11 @@ fn export_round_trips() {
 
     for format in [ExportFormat::JsonLines, ExportFormat::JsonArray] {
         let json = dir.join("out.json");
-        export(&output, &json, &format, &mut |_| true).unwrap();
-        let back = import_json(&json, 1 << 30, &mut |_| true).unwrap();
-        assert_eq!(back.num_rows(), 1000);
+        export(&output, &json, &format).unwrap();
+        let back = crate::read_json(&json).unwrap();
+        assert_eq!(back.num_rows().unwrap(), 1000);
         assert_eq!(cells(&back)[1], cells(&doc)[1]);
     }
-    assert!(matches!(
-        export(
-            &output,
-            &dir.join("x.csv"),
-            &ExportFormat::JsonLines,
-            &mut |_| false
-        ),
-        Err(Error::Cancelled)
-    ));
-    assert!(!dir.join("x.csv").exists());
 }
 
 #[test]
@@ -372,9 +357,9 @@ fn more_encodings_dates_and_late_json_keys() {
         date_format: Some("%d/%m/%Y".into()),
         ..CsvOptions::default()
     };
-    let (doc, report) = import_csv(&path, &options, usize::MAX, &mut |_| true).unwrap();
+    let (doc, report) = import_csv(&path, &options).unwrap();
     assert!(report.failures.is_empty(), "{report:?}");
-    let cells = crate::display::format_batch(&doc.read(0..2).unwrap()).unwrap();
+    let cells = crate::display::format_batch(&doc.rows(0..2).unwrap()).unwrap();
     assert_eq!(cells[0][0].as_deref(), Some("zoë"));
     assert_eq!(cells[1][0].as_deref(), Some("€uro"));
     assert_eq!(cells[0][1].as_deref(), Some("2024-12-31"));
@@ -386,8 +371,8 @@ fn more_encodings_dates_and_late_json_keys() {
         encoding: TextEncoding::Windows1252,
         ..CsvOptions::default()
     };
-    let (doc, _) = import_csv(&path, &options, usize::MAX, &mut |_| true).unwrap();
-    let cells = crate::display::format_batch(&doc.read(0..1).unwrap()).unwrap();
+    let (doc, _) = import_csv(&path, &options).unwrap();
+    let cells = crate::display::format_batch(&doc.rows(0..1).unwrap()).unwrap();
     assert_eq!(cells[0][0].as_deref(), Some("€ 5"));
 
     // A key that first appears after the inference window is kept.
@@ -395,9 +380,9 @@ fn more_encodings_dates_and_late_json_keys() {
     let mut lines: String = (0..1500).map(|i| format!("{{\"a\": {i}}}\n")).collect();
     lines.push_str("{\"a\": 1, \"late\": \"x\"}\n");
     std::fs::write(&path, lines).unwrap();
-    let doc = import_json(&path, usize::MAX, &mut |_| true).unwrap();
+    let doc = crate::read_json(&path).unwrap();
     assert_eq!(doc.num_columns(), 2);
-    let last = crate::display::format_batch(&doc.read(1500..1501).unwrap()).unwrap();
+    let last = crate::display::format_batch(&doc.rows(1500..1501).unwrap()).unwrap();
     assert_eq!(last[0][1].as_deref(), Some("x"));
 }
 

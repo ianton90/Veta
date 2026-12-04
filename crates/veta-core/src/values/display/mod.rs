@@ -258,6 +258,18 @@ pub enum PathPart {
     Entry(usize),
 }
 
+/// A path to a type inside a column as text: `.field`, `[]` for list items,
+/// `{}` for map values.
+pub fn type_path(path: &[PathPart]) -> String {
+    path.iter()
+        .map(|part| match part {
+            PathPart::Field(name) => format!(".{name}"),
+            PathPart::Index(_) => "[]".into(),
+            PathPart::Entry(_) => "{}".into(),
+        })
+        .collect()
+}
+
 /// The type of the value at `path` inside a value of `data_type`.
 pub fn type_at<'a>(data_type: &'a DataType, path: &[PathPart]) -> Option<&'a DataType> {
     let mut current = data_type;

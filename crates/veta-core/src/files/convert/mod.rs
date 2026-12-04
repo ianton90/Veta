@@ -26,19 +26,17 @@ use arrow::record_batch::RecordBatch;
 use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ParquetRecordBatchReaderBuilder};
 
 use crate::error::{Error, Result};
-use crate::model::Document;
+use crate::files::temp::{Checkpoint, TempFile};
 use crate::source::{DataSource, MemorySource};
-use crate::steps::checkpoint::{Checkpoint, TempFile};
-use crate::steps::{Cast, CastOptions, OnError, Pipeline};
+use crate::transforms::cast::{Cast, CastOptions, OnError};
 
 pub(crate) use csv::read_csv_data;
-pub use csv::{convert_csv, error_column_name, import_csv, preview_csv};
+pub use csv::{convert_csv, error_column_name, preview_csv};
 pub use encoding::TextEncoding;
 use encoding::*;
-pub use export::export;
 pub(crate) use export::write_export;
+pub use json::preview_json;
 pub(crate) use json::read_json_data;
-pub use json::{import_json, preview_json};
 
 /// Rows per batch when reading or writing.
 const BATCH_ROWS: usize = 64 * 1024;
@@ -155,12 +153,6 @@ pub struct ImportReport {
 
 // Storing imported batches.
 
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_else(|| path.display().to_string())
-}
-
 fn cancelled<T>(result: Result<T>, was_cancelled: bool) -> Result<T> {
     match result {
         Err(_) if was_cancelled => Err(Error::Cancelled),
@@ -176,7 +168,7 @@ fn store(
     memory_budget: usize,
 ) -> Result<Arc<dyn DataSource>> {
     let file = TempFile::new()?;
-    crate::steps::checkpoint::write_parquet(&file, schema, batches)?;
+    crate::files::temp::write_parquet(&file, schema, batches)?;
     let handle = File::open(file.path())?;
     let metadata = ArrowReaderMetadata::load(&handle, Default::default())?;
     let size: i64 = metadata

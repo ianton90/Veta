@@ -3,20 +3,15 @@
 use crate::error::invalid;
 use std::collections::HashMap;
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use parquet::arrow::ArrowSchemaConverter;
-use parquet::arrow::arrow_reader::{
-    ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReaderBuilder,
-};
 use parquet::basic::{
     BrotliLevel, Compression as PqCompression, Encoding as PqEncoding, GzipLevel, Type as Physical,
     ZstdLevel,
 };
-use parquet::file::metadata::{
-    ColumnChunkMetaData, KeyValue as PqKeyValue, PageIndexPolicy, ParquetMetaData,
-};
+use parquet::file::metadata::{ColumnChunkMetaData, KeyValue as PqKeyValue, ParquetMetaData};
 use parquet::file::properties::{EnabledStatistics, WriterProperties, WriterVersion};
 
 use arrow::datatypes::{DataType, Field, Schema, SchemaRef};
@@ -24,93 +19,11 @@ use arrow::record_batch::RecordBatch;
 
 use crate::error::Result;
 use crate::files::replace::Replacement;
+pub use crate::files::temp::remove_stale_temp_files;
 use crate::model::{
     ColumnSettings, Compression, Encoding, FileInfo, FileMetadata, FormatVersion, KeyValue,
     RowGroupInfo, StatisticsLevel, WriterSettings,
 };
-use crate::source::{DataSource, MemorySource, PagedSource};
-use crate::steps::Pipeline;
-pub use crate::steps::checkpoint::remove_stale_temp_files;
-
-/// How to open a file.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct OpenOptions {
-    /// Files whose uncompressed size fits in this many bytes are loaded fully
-    /// into memory; larger files are paged, with a page cache of a quarter
-    /// of it. Defaults to [`crate::memory::budget`].
-    pub memory_budget: usize,
-    /// Always page, regardless of size. Useful when only a few rows are
-    /// needed (e.g. `veta-cli head`).
-    pub force_paged: bool,
-}
-
-impl Default for OpenOptions {
-    fn default() -> Self {
-        Self {
-            memory_budget: crate::memory::budget(),
-            force_paged: false,
-        }
-    }
-}
-
-impl OpenOptions {
-    /// Always paged, with a small cache: for reading only some rows, or each
-    /// row once.
-    pub fn paged() -> Self {
-        Self {
-            memory_budget: crate::memory::MIN_BUDGET,
-            force_paged: true,
-        }
-    }
-}
-
-/// Everything read from a Parquet file when opening it.
-#[derive(Debug)]
-pub struct OpenedFile {
-    pub source: Arc<dyn DataSource>,
-    pub metadata: FileMetadata,
-    pub writer: WriterSettings,
-    pub info: FileInfo,
-    /// The file's footer, for statistics read without the data.
-    pub footer: Arc<ParquetMetaData>,
-}
-
-/// Opens a Parquet file: reads its footer and builds an in-memory or paged
-/// source depending on `options`.
-pub fn open_parquet(path: &Path, options: OpenOptions) -> Result<OpenedFile> {
-    let file = File::open(path)?;
-    let file_size = file.metadata()?.len();
-    let reader_options =
-        ArrowReaderOptions::new().with_page_index_policy(PageIndexPolicy::Optional);
-    let arrow_metadata = ArrowReaderMetadata::load(&file, reader_options)?;
-    let parquet_metadata = arrow_metadata.metadata().clone();
-    check_row_counts(&parquet_metadata)?;
-
-    let info = file_info(&parquet_metadata, file_size);
-    // The footer's sizes can't be trusted: the file is read into memory only
-    // while what it decodes to stays within the budget.
-    let fits = usize::try_from(info.uncompressed_size().max(file_size))
-        .is_ok_and(|s| s <= options.memory_budget);
-    let in_memory = match fits && !options.force_paged {
-        true => read_within(&file, &arrow_metadata, options.memory_budget)?,
-        false => None,
-    };
-    let source: Arc<dyn DataSource> = match in_memory {
-        Some(source) => Arc::new(source),
-        None => {
-            let cache = crate::memory::page_cache(options.memory_budget);
-            Arc::new(PagedSource::new(file, arrow_metadata, cache).with_path(path))
-        }
-    };
-
-    Ok(OpenedFile {
-        source,
-        metadata: file_metadata(&parquet_metadata),
-        writer: writer_settings(&parquet_metadata),
-        info,
-        footer: parquet_metadata,
-    })
-}
 
 /// Refuses footers whose row counts can't be right (#157): negative, fewer
 /// values in a column than rows, or a total too large to count. Row groups
@@ -126,29 +39,6 @@ pub(crate) fn check_row_counts(metadata: &ParquetMetaData) -> Result<()> {
         total = total.checked_add(rows).ok_or_else(wrong)?;
     }
     Ok(())
-}
-
-/// The whole file as a memory source, or `None` if it decodes to more than
-/// `budget` bytes (it is then read as needed instead).
-fn read_within(
-    file: &File,
-    metadata: &ArrowReaderMetadata,
-    budget: usize,
-) -> Result<Option<MemorySource>> {
-    let reader =
-        ParquetRecordBatchReaderBuilder::new_with_metadata(file.try_clone()?, metadata.clone())
-            .build()?;
-    let mut batches = Vec::new();
-    let mut bytes = 0usize;
-    for batch in reader {
-        let batch = batch?;
-        bytes = bytes.saturating_add(batch.get_array_memory_size());
-        if bytes > budget {
-            return Ok(None);
-        }
-        batches.push(batch);
-    }
-    Ok(Some(MemorySource::new(metadata.schema().clone(), batches)?))
 }
 
 pub(crate) fn file_info(metadata: &ParquetMetaData, file_size: u64) -> FileInfo {
@@ -291,63 +181,6 @@ fn compression(c: PqCompression) -> Compression {
 /// regenerates it, so the document's copy is never written back.
 pub const ARROW_SCHEMA_KEY: &str = "ARROW:schema";
 
-/// Everything needed to write a document, detached from it so it can run on
-/// another thread.
-#[derive(Debug, Clone)]
-pub struct SaveJob {
-    pub(crate) pipeline: Pipeline,
-    pub(crate) metadata: FileMetadata,
-    pub(crate) writer: WriterSettings,
-    pub(crate) target: PathBuf,
-    /// Set when the target is the document's source file, which must be
-    /// reopened after it is replaced.
-    pub(crate) reopen: Option<OpenOptions>,
-}
-
-/// Outcome of a successful [`SaveJob::run`].
-#[derive(Debug)]
-pub struct SaveResult {
-    pub(crate) target: PathBuf,
-    pub(crate) reopened: Option<OpenedFile>,
-}
-
-impl SaveJob {
-    pub fn target(&self) -> &Path {
-        &self.target
-    }
-
-    /// Writes the file: to a temporary file next to the target, then renamed
-    /// over it, so a failed save never leaves a half-written file. The file
-    /// keeps the target's permissions.
-    pub fn run(mut self) -> Result<SaveResult> {
-        // Steps still waiting for a full pass are computed here; a last
-        // filter or sort writes its output as it produces it.
-        let streamed = self.pipeline.compute_for_save(&mut |_| true)?;
-        let (replacement, file) = Replacement::create(&self.target)?;
-        match &streamed {
-            Some(job) => job.stream().and_then(|batches| {
-                write_batches(
-                    &self.pipeline.schema(),
-                    batches,
-                    &self.metadata,
-                    &self.writer,
-                    file,
-                )
-            }),
-            None => write_parquet(&self.pipeline, &self.metadata, &self.writer, file),
-        }?;
-        replacement.commit()?;
-        let reopened = match self.reopen {
-            Some(options) => Some(open_parquet(&self.target, options)?),
-            None => None,
-        };
-        Ok(SaveResult {
-            target: self.target,
-            reopened,
-        })
-    }
-}
-
 /// Writes `batches` to a new Parquet file at `target`, with the settings
 /// of a new document, through a temporary file renamed into place.
 pub(crate) fn write_new_file(
@@ -364,28 +197,6 @@ pub(crate) fn write_new_file(
         file,
     )?;
     replacement.commit()
-}
-
-/// Streams the pipeline's output into `file` as Parquet.
-fn write_parquet(
-    pipeline: &Pipeline,
-    metadata: &FileMetadata,
-    settings: &WriterSettings,
-    file: File,
-) -> Result<()> {
-    // Pieces of the output are read on several threads, in order.
-    let batches = pipeline
-        .read_parallel(
-            pipeline.evaluated(),
-            0..pipeline.num_rows(),
-            None,
-            |b, _| Ok(b),
-        )
-        .flat_map(|piece| match piece {
-            Ok(batches) => batches.into_iter().map(Ok).collect(),
-            Err(e) => vec![Err(e)],
-        });
-    write_batches(&pipeline.schema(), batches, metadata, settings, file)
 }
 
 /// Writes `batches` (with the columns of `schema`) into `file` as Parquet.
@@ -589,19 +400,11 @@ fn to_parquet_encoding(encoding: Encoding, physical: Physical) -> Option<PqEncod
     fits.then_some(parquet)
 }
 
-/// Whether two paths name the same existing file.
-pub(crate) fn same_file(a: &Path, b: &Path) -> bool {
-    match (a.canonicalize(), b.canonicalize()) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => a == b,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::error::{Error, ErrorCode};
-    use crate::source::SourceMode;
+    use parquet::arrow::arrow_reader::{ArrowReaderMetadata, ArrowReaderOptions};
     use veta_testkit::{TempDir, fixtures};
 
     #[test]
@@ -651,48 +454,28 @@ mod tests {
     }
 
     #[test]
-    fn files_decoding_past_the_budget_are_not_read_into_memory() {
-        let dir = TempDir::new();
-        let path = dir.join("all.parquet");
-        fixtures::all_types(&path);
-        let file = File::open(&path).unwrap();
-        let metadata = ArrowReaderMetadata::load(&file, ArrowReaderOptions::new()).unwrap();
-        assert!(read_within(&file, &metadata, 1).unwrap().is_none());
-        let all = read_within(&file, &metadata, usize::MAX).unwrap().unwrap();
-        assert_eq!(
-            all.num_rows(),
-            metadata.metadata().file_metadata().num_rows() as usize
-        );
-    }
-
-    #[test]
-    fn small_file_opens_in_memory() {
+    fn small_file_opens() {
         let dir = TempDir::new();
         let path = dir.join("all.parquet");
         fixtures::all_types(&path);
 
-        let opened = open_parquet(&path, OpenOptions::default()).unwrap();
-        assert_eq!(opened.source.mode(), SourceMode::InMemory);
-        assert_eq!(opened.source.num_rows(), fixtures::ALL_TYPES_ROWS);
-        assert_eq!(opened.source.schema().fields().len(), 19);
-        assert_eq!(opened.info.row_groups.len(), 1);
-        assert!(opened.info.file_size > 0);
+        let frame = crate::read_parquet(&path, false).unwrap();
+        assert_eq!(frame.num_rows().unwrap(), fixtures::ALL_TYPES_ROWS);
+        assert_eq!(frame.num_columns(), 19);
+        let info = frame.file_info().unwrap();
+        assert_eq!(info.row_groups.len(), 1);
+        assert!(info.file_size > 0);
     }
 
     #[test]
-    fn file_over_budget_opens_paged() {
+    fn lazy_file_reads_rows_when_needed() {
         let dir = TempDir::new();
         let path = dir.join("large.parquet");
         fixtures::large(&path, 100_000, 25_000);
 
-        let options = OpenOptions {
-            memory_budget: 1024,
-            force_paged: false,
-        };
-        let opened = open_parquet(&path, options).unwrap();
-        assert_eq!(opened.source.mode(), SourceMode::Paged);
-        assert_eq!(opened.source.num_rows(), 100_000);
-        assert_eq!(opened.source.read(99_999..100_000).unwrap().num_rows(), 1);
+        let frame = crate::read_parquet(&path, true).unwrap();
+        assert_eq!(frame.num_rows().unwrap(), 100_000);
+        assert_eq!(frame.head(1).unwrap().num_rows(), 1);
     }
 
     #[test]
@@ -701,16 +484,14 @@ mod tests {
         let path = dir.join("mixed.parquet");
         fixtures::mixed_settings(&path);
 
-        let opened = open_parquet(&path, OpenOptions::default()).unwrap();
+        let frame = crate::read_parquet(&path, true).unwrap();
+        let metadata = frame.metadata();
         for (key, value) in fixtures::MIXED_SETTINGS_METADATA {
-            assert_eq!(
-                opened.metadata.get(key).unwrap().value.as_deref(),
-                Some(*value)
-            );
+            assert_eq!(metadata.get(key).unwrap().value.as_deref(), Some(*value));
         }
-        assert!(opened.metadata.created_by.is_some());
+        assert!(metadata.created_by.is_some());
 
-        let w = &opened.writer;
+        let w = &frame.writer_settings();
         assert_eq!(w.max_row_group_rows, fixtures::MIXED_SETTINGS_ROW_GROUP);
         assert_eq!(w.columns.len(), 4);
 
@@ -738,7 +519,7 @@ mod tests {
 
     #[test]
     fn missing_file_is_an_io_error() {
-        let err = open_parquet(Path::new("/nonexistent/x.parquet"), OpenOptions::default());
+        let err = crate::read_parquet("/nonexistent/x.parquet", true);
         assert!(matches!(err, Err(crate::Error::Io(_))));
     }
 
@@ -747,7 +528,7 @@ mod tests {
         let dir = TempDir::new();
         let path = dir.join("bad.parquet");
         std::fs::write(&path, b"definitely not parquet").unwrap();
-        let err = open_parquet(&path, OpenOptions::default());
+        let err = crate::read_parquet(&path, true);
         assert!(matches!(err, Err(crate::Error::Parquet(_))));
     }
 }

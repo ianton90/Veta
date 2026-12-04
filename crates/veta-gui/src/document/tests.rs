@@ -189,6 +189,32 @@ fn saves_and_reopens() {
 }
 
 #[test]
+fn saving_in_place_keeps_undo() {
+    let dir = TempDir::new();
+    let mut doc = large(&dir, 1000);
+    let path = doc.path().unwrap().to_owned();
+    let save = |doc: &mut Document| {
+        let saved = doc.save_job(None).unwrap().run(&mut |_| true).unwrap();
+        doc.finish_save(saved);
+    };
+    doc.execute(Command::AddStep(Op::DropRows {
+        rows: veta_core::Rows::Range(0..500),
+    }))
+    .unwrap();
+    save(&mut doc);
+    assert_eq!(Document::open(&path).unwrap().num_rows(), 500);
+
+    // Undo after saving brings the rows back; saving again restores the file.
+    assert!(doc.undo());
+    assert_eq!(doc.num_rows(), 1000);
+    save(&mut doc);
+    assert_eq!(
+        ids(&Document::open(&path).unwrap()),
+        (0..1000).collect::<Vec<_>>()
+    );
+}
+
+#[test]
 fn untitled_documents_need_a_path_and_columns() {
     let doc = Document::untitled("Untitled 2".into());
     assert_eq!(doc.title_or("x"), "Untitled 2");

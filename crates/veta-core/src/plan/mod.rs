@@ -20,6 +20,12 @@ pub use rows::Rows;
 pub(crate) use rows::Selection;
 pub(crate) use step::{Col, Context, Effect, FileSettings, Planned, Step};
 
+/// Rows read per batch during a full pass.
+pub(crate) const PASS_ROWS: usize = 64 * 1024;
+
+/// Most rows one step inserts (a recipe could ask for any number).
+pub(crate) const MAX_INSERT_ROWS: usize = 10_000_000;
+
 /// Data that writers read in pieces on several threads.
 pub(crate) trait Output {
     fn schema(&self) -> SchemaRef;

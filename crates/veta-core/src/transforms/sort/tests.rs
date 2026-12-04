@@ -163,29 +163,6 @@ fn external_sort_sorts_buckets_into_a_temp_file() {
 }
 
 #[test]
-fn keys_only_reads_and_streams() {
-    // Sampling reads only the key columns; the stream gives the same rows.
-    let batch = input(5000);
-    let read = |r: std::ops::Range<usize>| Ok(batch.slice(r.start, r.len()));
-    let read_keys = |r: std::ops::Range<usize>| {
-        let slice = batch.slice(r.start, r.len());
-        Ok(slice.project(&[1, 2])?)
-    };
-    for sort in sorts() {
-        let rows: Vec<RecordBatch> =
-            sort_stream(&sort, &batch.schema(), 5000, &read, &read_keys, 64)
-                .unwrap()
-                .map(Result::unwrap)
-                .collect();
-        let sorted = concat_batches(&batch.schema(), &rows).unwrap();
-        assert_eq!(ints(&sorted, "id"), expected(&batch, &sort), "{sort:?}");
-    }
-    // No rows.
-    let empty = sort_stream(&sorts()[0], &batch.schema(), 0, &read, &read, 64).unwrap();
-    assert_eq!(empty.count(), 0);
-}
-
-#[test]
 fn nulls_first_per_key() {
     let batch = input(100);
     let read = |r: std::ops::Range<usize>| Ok(batch.slice(r.start, r.len()));

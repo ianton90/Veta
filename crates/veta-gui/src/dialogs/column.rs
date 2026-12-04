@@ -400,7 +400,7 @@ impl ColumnDialog {
             ColumnMode::Add { .. } => tr("ST_DLG_COLUMN_ADD_TITLE"),
             ColumnMode::Rename { .. } => tr("ST_DLG_COLUMN_RENAME_TITLE"),
             ColumnMode::AddField { column, path } => {
-                let path = format!("{column}{}", veta_core::steps::type_path(path));
+                let path = format!("{column}{}", veta_core::display::type_path(path));
                 tr_with("ST_DLG_COLUMN_ADD_FIELD_TITLE", &[("path", &path)])
             }
         };

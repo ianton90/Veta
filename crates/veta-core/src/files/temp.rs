@@ -1,4 +1,5 @@
-//! Temporary Parquet files holding a step's materialized output.
+//! Temporary files: the private temp folder, cleaning up after a crash, and
+//! Parquet files holding data read or computed.
 
 use std::fs::File;
 use std::ops::Range;

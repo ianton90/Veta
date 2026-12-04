@@ -1,19 +1,18 @@
 //! Unusual files: deep nesting, no rows, no columns.
 
-#![allow(clippy::unwrap_used, clippy::single_range_in_vec_init)] // Tests.
+#![allow(clippy::unwrap_used)] // Tests.
 
 use std::fs::File;
 use std::path::Path;
 use std::sync::Arc;
-use veta_core::steps::Step;
 
 use parquet::arrow::ArrowWriter;
 use veta_core::arrow::array::{ArrayRef, Int64Array, RecordBatch, StringArray};
 use veta_core::arrow::datatypes::{DataType, Field, Fields, Schema};
 use veta_core::arrow::json::ReaderBuilder;
-use veta_core::controller::execute;
 use veta_core::display::{format_batch, value_json};
-use veta_core::{Command, Document, OpenOptions};
+use veta_core::values::parse_value;
+use veta_core::{DataFrame, WriterSettings, read_parquet};
 use veta_testkit::TempDir;
 
 fn write(path: &Path, batch: &RecordBatch) {
@@ -23,11 +22,19 @@ fn write(path: &Path, batch: &RecordBatch) {
     writer.close().unwrap();
 }
 
-fn both(path: &Path) -> Vec<Document> {
-    [OpenOptions::default(), OpenOptions::paged()]
+/// The file read into memory, and read when needed.
+fn both(path: &Path) -> Vec<DataFrame> {
+    [false, true]
         .into_iter()
-        .map(|options| Document::open(path, options).unwrap())
+        .map(|lazy| read_parquet(path, lazy).unwrap())
         .collect()
+}
+
+fn save(frame: &DataFrame, path: &Path) -> DataFrame {
+    frame
+        .write_parquet(path, &WriterSettings::default())
+        .unwrap();
+    read_parquet(path, false).unwrap()
 }
 
 /// `deep: struct<items: list<struct<tags: list<string>, owner: struct<name: string>>>>`.
@@ -62,50 +69,27 @@ fn deeply_nested_values_read_edit_and_save() {
         .unwrap();
     write(&path, &batch);
 
-    for mut doc in both(&path) {
-        let json = |doc: &Document, row| {
-            value_json(doc.read(row..row + 1).unwrap().column(1).as_ref(), 0).unwrap()
+    for frame in both(&path) {
+        let json = |frame: &DataFrame, row| {
+            value_json(frame.rows(row..row + 1).unwrap().column(1).as_ref(), 0).unwrap()
         };
         assert_eq!(
-            json(&doc, 0).as_deref(),
+            json(&frame, 0).as_deref(),
             Some(r#"{"items":[{"tags":["a","b"],"owner":{"name":"Ann"}}]}"#)
         );
-        assert_eq!(json(&doc, 2), None);
+        assert_eq!(json(&frame, 2), None);
         // Edit the innermost list through the cell's JSON.
         let value = r#"{"items": [{"tags": ["c"], "owner": {"name": "Bo"}}]}"#;
-        execute(
-            &mut doc,
-            Command::SetCell {
-                row: 2,
-                column: "deep".into(),
-                value: Some(value.into()),
-            },
-        )
-        .unwrap();
-        let out = dir.join("deep-out.parquet");
-        doc.save(Some(out.clone())).unwrap();
-        let saved = Document::open(&out, OpenOptions::default()).unwrap();
+        let value = parse_value(Some(value), &deep_schema().field(1).data_type().clone()).unwrap();
+        let frame = frame.set(2, "deep", value).unwrap();
+        let saved = save(&frame, &dir.join("deep-out.parquet"));
         assert_eq!(
             json(&saved, 2).as_deref(),
             Some(r#"{"items":[{"tags":["c"],"owner":{"name":"Bo"}}]}"#)
         );
         // Expanding every struct level stops at the list.
-        execute(
-            &mut doc,
-            Command::AddStep(Step::ExpandStruct {
-                column: "deep".into(),
-                all_levels: true,
-            }),
-        )
-        .unwrap();
-        doc.compute_all().unwrap();
-        let names: Vec<_> = doc
-            .schema()
-            .fields()
-            .iter()
-            .map(|f| f.name().clone())
-            .collect();
-        assert_eq!(names, ["id", "deep.items"]);
+        let expanded = frame.unnest_all("deep").unwrap();
+        assert_eq!(expanded.columns(), ["id", "deep.items"]);
     }
 }
 
@@ -123,29 +107,17 @@ fn file_without_rows() {
     ];
     write(&path, &RecordBatch::try_new(schema, columns).unwrap());
 
-    for mut doc in both(&path) {
-        assert_eq!(doc.num_rows(), 0);
-        assert_eq!(doc.schema().fields().len(), 2);
-        assert_eq!(doc.read(0..0).unwrap().num_rows(), 0);
-        assert!(doc.read(0..10).unwrap().num_rows() == 0);
-        execute(
-            &mut doc,
-            Command::AddStep(Step::InsertRows { at: 0, count: 1 }),
-        )
-        .unwrap();
-        execute(
-            &mut doc,
-            Command::SetCell {
-                row: 0,
-                column: "name".into(),
-                value: Some("x".into()),
-            },
-        )
-        .unwrap();
-        let out = dir.join("filled.parquet");
-        doc.save(Some(out.clone())).unwrap();
-        let saved = Document::open(&out, OpenOptions::default()).unwrap();
-        let cells = format_batch(&saved.read(0..1).unwrap()).unwrap();
+    for frame in both(&path) {
+        assert_eq!(frame.num_rows().unwrap(), 0);
+        assert_eq!(frame.num_columns(), 2);
+        assert_eq!(frame.head(10).unwrap().num_rows(), 0);
+        let frame = frame
+            .insert_rows(0, 1)
+            .unwrap()
+            .set(0, "name", "x")
+            .unwrap();
+        let saved = save(&frame, &dir.join("filled.parquet"));
+        let cells = format_batch(&saved.head(1).unwrap()).unwrap();
         assert_eq!(cells, [[None, Some("x".to_owned())]]);
     }
 }
@@ -158,27 +130,16 @@ fn file_without_columns() {
     let batch = RecordBatch::new_empty(schema);
     write(&path, &batch);
 
-    for mut doc in both(&path) {
-        assert_eq!(doc.schema().fields().len(), 0);
-        assert_eq!(doc.num_rows(), 0);
-        execute(
-            &mut doc,
-            Command::AddStep(Step::AddColumn {
-                name: "n".into(),
-                data_type: DataType::Int64,
-                at: 0,
-            }),
-        )
-        .unwrap();
-        execute(
-            &mut doc,
-            Command::AddStep(Step::InsertRows { at: 0, count: 2 }),
-        )
-        .unwrap();
-        let out = dir.join("one-column.parquet");
-        doc.save(Some(out.clone())).unwrap();
-        let saved = Document::open(&out, OpenOptions::default()).unwrap();
-        assert_eq!(saved.num_rows(), 2);
-        assert_eq!(saved.schema().field(0).name(), "n");
+    for frame in both(&path) {
+        assert_eq!(frame.num_columns(), 0);
+        assert_eq!(frame.num_rows().unwrap(), 0);
+        let frame = frame
+            .insert_column("n", DataType::Int64, 0)
+            .unwrap()
+            .insert_rows(0, 2)
+            .unwrap();
+        let saved = save(&frame, &dir.join("one-column.parquet"));
+        assert_eq!(saved.num_rows().unwrap(), 2);
+        assert_eq!(saved.columns(), ["n"]);
     }
 }

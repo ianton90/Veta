@@ -113,8 +113,7 @@ def veta_command(veta: str, op: str, src: Path, out: Path, work: Path) -> list[s
 
     def recipe(steps: list[dict]) -> str:
         path = work / f"{op}.recipe.json"
-        entries = [dict(order=i + 1, **s) for i, s in enumerate(steps)]
-        path.write_text(json.dumps({"format": "veta-recipe", "version": 1, "steps": entries}))
+        path.write_text(json.dumps({"format": "veta-recipe", "version": 2, "steps": steps}))
         return str(path)
 
     column, value = FILTER
@@ -123,28 +122,15 @@ def veta_command(veta: str, op: str, src: Path, out: Path, work: Path) -> list[s
             return [veta, "head", str(src), "-n", "10"]
         case "stats":
             # The same statistics as the other tools, computed in full.
-            return [veta, "stats", str(src), "--json", "--exact"]
+            return [veta, "stats", str(src), "--json"]
         case "filter":
-            steps = [
-                {
-                    "type": "filter",
-                    "settings": {
-                        "match_all": True,
-                        "conditions": [{"column": column, "op": "greater", "value": str(value)}],
-                    },
-                }
-            ]
+            steps = [{"filter": {"condition": f"[{column}] > {value}"}}]
             return [veta, "apply", recipe(steps), str(src), "-o", str(out)]
         case "sort":
-            steps = [{"type": "sort", "settings": {"keys": [{"column": SORT_BY}]}}]
+            steps = [{"sort": {"keys": [[SORT_BY, "asc"]]}}]
             return [veta, "apply", recipe(steps), str(src), "-o", str(out)]
         case "formula":
-            steps = [
-                {
-                    "type": "custom_column",
-                    "settings": {"name": "total", "expression": "[amount] * [qty]", "at": 10},
-                }
-            ]
+            steps = [{"apply_formula": {"name": "total", "formula": "[amount] * [qty]"}}]
             return [veta, "apply", recipe(steps), str(src), "-o", str(out)]
         case "edit":
             return [
@@ -163,7 +149,8 @@ def stats_columns(src: str) -> tuple[list[str], list[str], list[str]]:
     veta computes them: count, nulls and distinct count for every column;
     min, max, mean, standard deviation and quartiles for numbers and for
     dates and times (mean, spread and quartiles on their underlying
-    numbers). Booleans and text get no range or mean."""
+    numbers). Booleans and text get no range or mean. The standard
+    deviation is the population's (dividing by n), as veta's `stats`."""
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -179,8 +166,9 @@ def stats_columns(src: str) -> tuple[list[str], list[str], list[str]]:
 
 
 def polars_stats(src: str) -> None:
-    """count, nulls, distinct count, min, max, mean, std dev and quartiles
-    (linear interpolation, as veta), in one query."""
+    """count, nulls, distinct count, min, max, mean, std dev (population,
+    ddof=0, as veta) and quartiles (linear interpolation, as veta), in one
+    query."""
     import polars as pl
 
     columns, numeric, temporal = stats_columns(src)
@@ -193,7 +181,7 @@ def polars_stats(src: str) -> None:
         col = pl.col(c)
         exprs += [col.min().alias(f"{c}:min"), col.max().alias(f"{c}:max")]
         values = col.cast(pl.Int64) if c in temporal else col
-        exprs += [values.mean().alias(f"{c}:mean"), values.std().alias(f"{c}:std")]
+        exprs += [values.mean().alias(f"{c}:mean"), values.std(ddof=0).alias(f"{c}:std")]
         exprs += [
             values.quantile(q, interpolation="linear").alias(f"{c}:q{int(q * 100)}")
             for q in (0.25, 0.5, 0.75)
@@ -203,7 +191,8 @@ def polars_stats(src: str) -> None:
 
 def pandas_stats(src: str) -> None:
     """The same statistics with pandas (quantile interpolates linearly by
-    default; nunique leaves out nulls, as veta)."""
+    default; nunique leaves out nulls, as veta; std with ddof=0, as
+    veta)."""
     import pandas as pd
 
     columns, numeric, temporal = stats_columns(src)
@@ -217,7 +206,7 @@ def pandas_stats(src: str) -> None:
         s = df[c]
         result[f"{c}:min"], result[f"{c}:max"] = s.min(), s.max()
         values = s.dropna().astype("int64") if c in temporal else s
-        result[f"{c}:mean"], result[f"{c}:std"] = values.mean(), values.std()
+        result[f"{c}:mean"], result[f"{c}:std"] = values.mean(), values.std(ddof=0)
         for q, v in values.quantile([0.25, 0.5, 0.75]).items():
             result[f"{c}:q{int(q * 100)}"] = v
     print(result)

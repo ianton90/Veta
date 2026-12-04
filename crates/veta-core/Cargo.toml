@@ -1,6 +1,6 @@
 [package]
 name = "veta-core"
-description = "Model and controllers for Veta. No UI dependencies."
+description = "Data frames, their steps and storage for Veta. No UI dependencies."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

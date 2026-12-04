@@ -40,7 +40,6 @@ fn message(error: &Error) -> String {
         Error::Io(e) => tr_with("ERR_IO", &[("error", e)]),
         Error::Parquet(e) => tr_with("ERR_PARQUET", &[("error", e)]),
         Error::Arrow(e) => tr_with("ERR_ARROW", &[("error", e)]),
-        Error::DocumentNotFound(id) => tr_with("ERR_DOCUMENT_NOT_FOUND", &[("id", id)]),
         Error::Cancelled => tr("ERR_CANCELLED"),
         Error::Invalid(invalid) => {
             let tag = error_tag(invalid.code);

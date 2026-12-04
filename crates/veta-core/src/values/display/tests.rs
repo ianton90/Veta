@@ -34,8 +34,7 @@ fn list_and_map_items() {
     let dir = veta_testkit::TempDir::new();
     let path = dir.join("n.parquet");
     veta_testkit::fixtures::nested(&path);
-    let doc = crate::Document::open(&path, crate::OpenOptions::default()).unwrap();
-    let batch = doc.read(0..4).unwrap();
+    let batch = crate::read_parquet(&path, false).unwrap().head(4).unwrap();
     let (tags, scores) = (batch.column(2), batch.column(4));
     assert_eq!(item_count(tags.as_ref(), 0), 2);
     assert_eq!(item_count(tags.as_ref(), 1), 0);
@@ -107,7 +106,6 @@ fn parses_type_names() {
 
 mod fixture_tests {
     use super::super::*;
-    use crate::{Document, OpenOptions};
     use veta_testkit::{TempDir, fixtures};
 
     #[test]
@@ -115,8 +113,8 @@ mod fixture_tests {
         let dir = TempDir::new();
         let path = dir.join("all.parquet");
         fixtures::all_types(&path);
-        let doc = Document::open(&path, OpenOptions::default()).unwrap();
-        let cells = format_batch(&doc.read(0..fixtures::ALL_TYPES_ROWS).unwrap()).unwrap();
+        let doc = crate::read_parquet(&path, false).unwrap();
+        let cells = format_batch(&doc.head(fixtures::ALL_TYPES_ROWS).unwrap()).unwrap();
         assert_eq!(cells.len(), fixtures::ALL_TYPES_ROWS);
         assert!(cells[2].iter().all(Option::is_none), "row 2 is all nulls");
 
@@ -143,8 +141,7 @@ mod nested_tests {
         let dir = veta_testkit::TempDir::new();
         let path = dir.join("n.parquet");
         veta_testkit::fixtures::nested(&path);
-        let doc = crate::Document::open(&path, crate::OpenOptions::default()).unwrap();
-        let batch = doc.read(0..4).unwrap();
+        let batch = crate::read_parquet(&path, false).unwrap().head(4).unwrap();
         let cells = format_batch(&batch).unwrap();
         assert_eq!(cells[1][1].as_deref(), Some("{x: -1, y: null}"));
     }

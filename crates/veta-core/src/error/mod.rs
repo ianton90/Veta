@@ -8,8 +8,6 @@ use std::sync::Arc;
 use arrow::error::ArrowError;
 use parquet::errors::ParquetError;
 
-use crate::model::DocumentId;
-
 mod codes;
 
 pub use codes::ErrorCode;
@@ -25,7 +23,6 @@ pub enum Error {
     Arrow(Arc<ArrowError>),
     /// A command or input was rejected: what went wrong, as a code.
     Invalid(Invalid),
-    DocumentNotFound(DocumentId),
     /// A long-running computation was cancelled.
     Cancelled,
 }
@@ -86,7 +83,6 @@ impl Error {
                 }
                 text
             }
-            Error::DocumentNotFound(id) => format!("document {id} not found"),
             Error::Cancelled => "cancelled".into(),
         }
     }
@@ -123,7 +119,7 @@ impl std::error::Error for Error {
                 .cause
                 .as_deref()
                 .map(|e| e as &(dyn std::error::Error + 'static)),
-            Error::DocumentNotFound(_) | Error::Cancelled => None,
+            Error::Cancelled => None,
         }
     }
 }

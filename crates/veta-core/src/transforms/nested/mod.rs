@@ -1,8 +1,6 @@
 //! Steps for nested columns: expanding a struct into columns and exploding
 //! a list (or map) into rows.
 
-pub(crate) mod steps;
-
 use crate::error::invalid;
 use std::sync::Arc;
 
@@ -142,7 +140,7 @@ pub(crate) fn change_field_fields(
     add: Option<&DataType>,
 ) -> Result<Vec<Field>> {
     let index = column_index(schema, column)?;
-    let at = || format!("{column}{}", crate::steps::type_path(path));
+    let at = || format!("{column}{}", crate::display::type_path(path));
     let changed = change_struct_at(schema.field(index).data_type(), path, &mut |children| {
         let exists = children.iter().any(|f| f.name() == name);
         Ok(match add {
@@ -308,89 +306,6 @@ fn conform(array: &ArrayRef, to: &DataType) -> Result<ArrayRef> {
         }
         _ => arrow::compute::cast(array, to)?,
     })
-}
-
-/// Fields after combining `columns` into a struct column `name`.
-pub(crate) fn combine_fields(
-    schema: &Schema,
-    columns: &[String],
-    name: &str,
-) -> Result<Vec<Field>> {
-    if columns.is_empty() {
-        return Err(invalid!(CombineNoColumns));
-    }
-    if name.trim().is_empty() {
-        return Err(invalid!(ColumnNameEmpty));
-    }
-    let indices = columns
-        .iter()
-        .map(|c| column_index(schema, c))
-        .collect::<Result<Vec<_>>>()?;
-    let prefix = format!("{name}.");
-    let mut children: Vec<Field> = Vec::new();
-    for (column, &i) in columns.iter().zip(&indices) {
-        let field_name = column.strip_prefix(&prefix).unwrap_or(column);
-        if children.iter().any(|c| c.name() == field_name) {
-            return Err(invalid!(ChosenTwice, column = field_name));
-        }
-        children.push(schema.field(i).clone().with_name(field_name));
-    }
-    let at = *indices.iter().min().expect("not empty");
-    let mut fields = Vec::new();
-    for (i, field) in schema.fields().iter().enumerate() {
-        if i == at {
-            fields.push(Field::new(
-                name,
-                DataType::Struct(children.clone().into()),
-                true,
-            ));
-        } else if !indices.contains(&i) {
-            if field.name() == name {
-                return Err(invalid!(ColumnExists, column = name));
-            }
-            fields.push(field.as_ref().clone());
-        }
-    }
-    Ok(fields)
-}
-
-/// Combines `columns` of `batch` into a struct column; `schema` is the
-/// output schema.
-pub(crate) fn combine(
-    batch: &RecordBatch,
-    columns: &[String],
-    name: &str,
-    schema: &Arc<Schema>,
-) -> Result<RecordBatch> {
-    let input = batch.schema();
-    let indices = columns
-        .iter()
-        .map(|c| column_index(&input, c))
-        .collect::<Result<Vec<_>>>()?;
-    let at = schema.index_of(name)?;
-    let DataType::Struct(children) = schema.field(at).data_type() else {
-        return Err(invalid!(NotStructColumn, column = name));
-    };
-    let arrays = indices.iter().map(|&i| batch.column(i).clone()).collect();
-    let combined: ArrayRef = Arc::new(arrow::array::StructArray::try_new(
-        children.clone(),
-        arrays,
-        None,
-    )?);
-    let mut out = Vec::new();
-    let first = *indices.iter().min().expect("not empty");
-    for (i, column) in batch.columns().iter().enumerate() {
-        if i == first {
-            out.push(combined.clone());
-        } else if !indices.contains(&i) {
-            out.push(column.clone());
-        }
-    }
-    Ok(RecordBatch::try_new_with_options(
-        schema.clone(),
-        out,
-        &arrow::record_batch::RecordBatchOptions::new().with_row_count(Some(batch.num_rows())),
-    )?)
 }
 
 /// Fields after collecting `columns` into lists, one row per group of
@@ -598,8 +513,7 @@ mod tests {
         let dir = veta_testkit::TempDir::new();
         let path = dir.join("n.parquet");
         veta_testkit::fixtures::nested(&path);
-        let doc = crate::Document::open(&path, crate::OpenOptions::default()).unwrap();
-        doc.read(0..4).unwrap()
+        crate::read_parquet(&path, false).unwrap().head(4).unwrap()
     }
 
     #[test]

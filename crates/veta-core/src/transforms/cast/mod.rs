@@ -12,11 +12,8 @@ use arrow::datatypes::{DataType, Field, Schema, TimeUnit};
 use arrow::record_batch::RecordBatch;
 
 use crate::display::type_name;
-use crate::error::Error;
 use crate::error::Result;
-use crate::steps::{Cache, ComputeJob, Level, Transform};
 use crate::values::is_text;
-use arrow::datatypes::SchemaRef;
 
 /// Converts `column` to type `to`.
 #[derive(Debug, Clone, PartialEq)]
@@ -166,18 +163,6 @@ impl Cast {
         }
         columns[index] = output;
         Ok(RecordBatch::try_new(schema.clone(), columns)?)
-    }
-
-    /// The first row of `batch` whose value can't be converted, and that
-    /// value as text.
-    pub(crate) fn first_failure(&self, batch: &RecordBatch) -> Result<Option<(usize, String)>> {
-        let input = batch
-            .column_by_name(&self.column)
-            .ok_or_else(|| invalid!(ColumnNotFound, column = self.column))?;
-        let output = self.convert(input)?;
-        Ok(failures(input, &output)
-            .first()
-            .map(|&row| (row, text_at(input, row))))
     }
 
     /// Tries the conversion on `sample` (values of the column).
@@ -624,77 +609,6 @@ fn parse_dates(strings: &StringArray, format: &str, to: &DataType) -> Result<Arr
             return Err(invalid!(FormatNotForType, data_type = type_name(other)));
         }
     })
-}
-
-impl Transform for Cast {
-    fn passes(&self, column: &str) -> Option<(String, u64)> {
-        (column != self.column && column != self.error_column()).then(|| (column.to_owned(), 0))
-    }
-
-    fn level(&self, input: &Level) -> Result<Level> {
-        Ok(input.with_fields(self.output_fields(&input.schema)?, input.num_rows))
-    }
-
-    /// Stopping on an invalid value means checking every row first.
-    fn full_pass(&self) -> bool {
-        self.options.on_error == OnError::Fail
-    }
-
-    fn apply(&self, batch: &RecordBatch, _: usize, output: &SchemaRef) -> Result<RecordBatch> {
-        Cast::apply(self, batch, output)
-    }
-
-    fn changed_columns(&self) -> Vec<&str> {
-        vec![&self.column]
-    }
-
-    fn compute(
-        &self,
-        job: &ComputeJob,
-        input_rows: usize,
-        progress: &mut dyn FnMut(f32) -> bool,
-    ) -> Result<Cache> {
-        // Converts every row once so an invalid value breaks the
-        // step instead of failing later reads. Only the column is
-        // read, in pieces on all cores; the first failure in row
-        // order counts.
-        let input = job.input_schema()?;
-        let schema = Arc::new(arrow::datatypes::Schema::new_with_metadata(
-            self.output_fields(&input)?,
-            input.metadata().clone(),
-        ));
-        let checked = self.clone();
-        let pieces = job.read_parallel(
-            input_rows,
-            Some(vec![self.column.clone()]),
-            move |batches, first| {
-                let mut start = first;
-                for batch in &batches {
-                    if let Some((row, value)) = checked.first_failure(batch)? {
-                        return Ok((Some((start + row, value)), start));
-                    }
-                    start += batch.num_rows();
-                }
-                Ok((None, start))
-            },
-        );
-        for piece in pieces {
-            let (failure, end) = piece?;
-            if let Some((row, value)) = failure {
-                return Err(invalid!(
-                    RowValueType,
-                    row = row + 1,
-                    value = value,
-                    column = self.column,
-                    data_type = crate::display::type_name(&self.to)
-                ));
-            }
-            if !progress(end as f32 / input_rows as f32) {
-                return Err(Error::Cancelled);
-            }
-        }
-        Ok(Cache::Checked(schema))
-    }
 }
 
 #[cfg(test)]

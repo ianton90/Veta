@@ -22,7 +22,7 @@ use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
 
 use super::{OUTPUT_ROWS, ReadInput, Sort, Sorter, sorted_order};
 use crate::error::{Error, Result};
-use crate::steps::checkpoint::{TempFile, write_part};
+use crate::files::temp::{TempFile, write_part};
 
 /// Decoded size of a bucket to aim for.
 const BUCKET_BYTES: usize = 48 * 1024 * 1024;

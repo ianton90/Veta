@@ -111,7 +111,7 @@ pub fn set_cell_edits_limit(bytes: Option<usize>) {
 /// space left on their disk, so they never fill it. `None` when the free
 /// space can't be read. `in_use` is what they take now.
 pub fn disk_budget(in_use: u64) -> Option<u64> {
-    let dir = crate::steps::checkpoint::temp_dir().ok()?;
+    let dir = crate::files::temp::temp_dir().ok()?;
     let disks = sysinfo::Disks::new_with_refreshed_list();
     let disk = disks
         .list()
