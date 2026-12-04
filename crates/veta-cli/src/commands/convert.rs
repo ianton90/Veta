@@ -96,9 +96,7 @@ fn import_summary(report: &veta_core::convert::ImportReport) -> Option<String> {
         .map(|(c, n)| format!("{c} ({n})"))
         .collect();
     let fate = match report.on_error {
-        Some(veta_core::steps::OnError::ErrorColumn) => {
-            "kept as text in the matching \"errors\" columns"
-        }
+        Some(veta_core::OnError::ErrorColumn) => "kept as text in the matching \"errors\" columns",
         _ => "imported as null",
     };
     Some(format!(
@@ -108,10 +106,7 @@ fn import_summary(report: &veta_core::convert::ImportReport) -> Option<String> {
 }
 
 pub fn convert(args: ConvertArgs, out: &mut impl Write) -> Result<(), Error> {
-    use veta_core::convert::{
-        CsvExportOptions, CsvOptions, ExportFormat, TextEncoding, convert_csv, export, import_csv,
-        import_json,
-    };
+    use veta_core::convert::{CsvExportOptions, CsvOptions, TextEncoding, convert_csv};
     let format_of = |given: Option<FileFormat>, path: &Path| {
         given
             .or_else(|| FileFormat::from_path(path))
@@ -146,8 +141,7 @@ pub fn convert(args: ConvertArgs, out: &mut impl Write) -> Result<(), Error> {
             )));
         }
     };
-    let budget = veta_core::memory::budget();
-    let mut doc = match from {
+    let doc = match from {
         FileFormat::Parquet => crate::open(&args.input)?,
         FileFormat::Csv => {
             let options = CsvOptions {
@@ -164,9 +158,9 @@ pub fn convert(args: ConvertArgs, out: &mut impl Write) -> Result<(), Error> {
                 decimal: args.decimal,
                 date_format: args.date_format.clone(),
                 on_error: match args.on_error {
-                    OnErrorArg::Column => veta_core::steps::OnError::ErrorColumn,
-                    OnErrorArg::Null => veta_core::steps::OnError::Null,
-                    OnErrorArg::Fail => veta_core::steps::OnError::Fail,
+                    OnErrorArg::Column => veta_core::OnError::ErrorColumn,
+                    OnErrorArg::Null => veta_core::OnError::Null,
+                    OnErrorArg::Fail => veta_core::OnError::Fail,
                 },
                 ..CsvOptions::default()
             };
@@ -181,34 +175,36 @@ pub fn convert(args: ConvertArgs, out: &mut impl Write) -> Result<(), Error> {
                 writeln!(out, "Saved {}", args.output.display())?;
                 return Ok(());
             }
-            let (doc, report) = import_csv(&args.input, &options, budget, &mut |_| true)?;
-            if let Some(summary) = import_summary(&report) {
+            let doc = veta_core::read_csv(&args.input, options)?;
+            if let Some(summary) = doc.import_report().as_ref().and_then(import_summary) {
                 writeln!(out, "{summary}")?;
             }
             doc
         }
-        FileFormat::Json | FileFormat::Ndjson => import_json(&args.input, budget, &mut |_| true)?,
+        FileFormat::Json | FileFormat::Ndjson => veta_core::read_json(&args.input)?,
     };
-    let format = match to {
+    match to {
         FileFormat::Parquet => {
-            doc.save(Some(args.output.clone()))?;
+            doc.write_parquet(&args.output, &doc.writer_settings())?;
             writeln!(out, "Saved {}", args.output.display())?;
             return Ok(());
         }
-        FileFormat::Csv => ExportFormat::Csv(CsvExportOptions {
-            delimiter: delimiter(&args.output)?,
-            quote,
-            header: !args.no_header,
-            decimal: args.decimal,
-        }),
-        FileFormat::Json => ExportFormat::JsonArray,
-        FileFormat::Ndjson => ExportFormat::JsonLines,
-    };
-    export(&doc.output()?, &args.output, &format, &mut |_| true)?;
+        FileFormat::Csv => doc.write_csv(
+            &args.output,
+            CsvExportOptions {
+                delimiter: delimiter(&args.output)?,
+                quote,
+                header: !args.no_header,
+                decimal: args.decimal,
+            },
+        )?,
+        FileFormat::Json => doc.write_json(&args.output)?,
+        FileFormat::Ndjson => doc.write_ndjson(&args.output)?,
+    }
     writeln!(
         out,
         "Wrote {} rows to {}",
-        doc.num_rows(),
+        doc.num_rows()?,
         args.output.display()
     )?;
     Ok(())

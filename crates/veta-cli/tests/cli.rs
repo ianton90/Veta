@@ -7,9 +7,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use veta_core::display::format_batch;
-use veta_core::files::recipe::{RecipeInfo, to_json};
-use veta_core::steps::{Sort, SortKey, Step};
-use veta_core::{Document, OpenOptions};
+use veta_core::recipe::Recipe;
+use veta_core::{DataFrame, Order};
 use veta_testkit::{TempDir, fixtures};
 
 struct Run {
@@ -56,8 +55,8 @@ fn mixed(dir: &TempDir, name: &str) -> PathBuf {
     path
 }
 
-fn open(path: &Path) -> Document {
-    Document::open(path, OpenOptions::default()).unwrap()
+fn open(path: &Path) -> DataFrame {
+    veta_core::read_parquet(path, false).unwrap()
 }
 
 fn names(path: &Path) -> Vec<String> {
@@ -71,7 +70,7 @@ fn names(path: &Path) -> Vec<String> {
 
 fn cell(path: &Path, row: usize, column: usize) -> Option<String> {
     let doc = open(path);
-    format_batch(&doc.read(row..row + 1).unwrap()).unwrap()[0][column].clone()
+    format_batch(&doc.rows(row..row + 1).unwrap()).unwrap()[0][column].clone()
 }
 
 #[test]
@@ -106,12 +105,12 @@ fn info_schema_head_and_stats() {
 
     let stats = ok(&["stats", "-c", "score", s(&path)]);
     assert!(
-        stats.contains("score  │ float64 │  1000 │    91"),
+        stats.contains("score  │ float64 │   909 │    91"),
         "{stats}"
     );
     let json = ok(&["stats", "--json", "-c", "id", s(&path)]);
     assert!(json.contains("\"distinct\": 1000"));
-    assert!(json.contains("\"max\": \"999\""));
+    assert!(json.contains("\"max\": 999"), "{json}");
     assert!(fails(&["stats", "-c", "nope", s(&path)]).contains("nope"));
 }
 
@@ -156,21 +155,21 @@ fn cell_and_row_edits() {
     assert_eq!(cell(&path, 1, 1), None);
 
     ok(&["insert-rows", s(&path), "--top", "--count", "2"]);
-    assert_eq!(open(&path).num_rows(), 1002);
+    assert_eq!(open(&path).num_rows().unwrap(), 1002);
     assert_eq!(cell(&path, 0, 0), None, "inserted rows are empty");
     ok(&["insert-rows", s(&path), "--at", "1003"]);
-    assert_eq!(open(&path).num_rows(), 1003);
+    assert_eq!(open(&path).num_rows().unwrap(), 1003);
     ok(&["remove-rows", s(&path), "--rows", "1-2,1003"]);
-    assert_eq!(open(&path).num_rows(), 1000);
+    assert_eq!(open(&path).num_rows().unwrap(), 1000);
     ok(&["delete-rows", s(&path), "--bottom", "100"]);
-    assert_eq!(open(&path).num_rows(), 900);
+    assert_eq!(open(&path).num_rows().unwrap(), 900);
 
     // --output leaves the file as it is.
     let kept = dir.join("kept.parquet");
     ok(&["keep-rows", s(&path), "--rows", "5-9", "-o", s(&kept)]);
-    assert_eq!(open(&kept).num_rows(), 5);
+    assert_eq!(open(&kept).num_rows().unwrap(), 5);
     assert_eq!(cell(&kept, 0, 0).as_deref(), Some("4"));
-    assert_eq!(open(&path).num_rows(), 900);
+    assert_eq!(open(&path).num_rows().unwrap(), 900);
 
     // Errors name the problem and change nothing.
     let err = fails(&[
@@ -183,7 +182,7 @@ fn cell_and_row_edits() {
         "--value",
         "1",
     ]);
-    assert!(err.contains("No column named \"bogus\""), "{err}");
+    assert!(err.contains("no column named \"bogus\""), "{err}");
     assert!(
         fails(&[
             "set-cell",
@@ -198,7 +197,7 @@ fn cell_and_row_edits() {
         .contains("id")
     );
     assert!(fails(&["remove-rows", s(&path), "--rows", "0"]).contains("row"));
-    assert_eq!(open(&path).num_rows(), 900);
+    assert_eq!(open(&path).num_rows().unwrap(), 900);
 }
 
 #[test]
@@ -270,7 +269,7 @@ fn convert_round_trips() {
     assert!(text.starts_with("id,name,score,flag\n0,,,true\n1,bo,0.5,false\n"));
     let back = dir.join("back.parquet");
     ok(&["convert", s(&csv), s(&back)]);
-    let all = |p: &Path| format_batch(&open(p).read(0..1000).unwrap()).unwrap();
+    let all = |p: &Path| format_batch(&open(p).rows(0..1000).unwrap()).unwrap();
     assert_eq!(all(&back), all(&path));
 
     let tsv = dir.join("m.txt");
@@ -300,21 +299,13 @@ fn convert_round_trips() {
 fn apply_a_recipe() {
     let dir = TempDir::new();
     let path = mixed(&dir, "m.parquet");
-    let steps = vec![
-        Step::RenameColumn {
-            from: "name".into(),
-            to: "label".into(),
-        },
-        Step::Sort(Sort {
-            keys: vec![SortKey {
-                column: "id".into(),
-                descending: true,
-                nulls_first: false,
-            }],
-        }),
-    ];
+    let made = open(&path)
+        .rename([("name", "label")])
+        .unwrap()
+        .sort([("id", Order::Desc)], false)
+        .unwrap();
     let recipe = dir.join("r.json");
-    std::fs::write(&recipe, to_json(&steps, &RecipeInfo::default()).unwrap()).unwrap();
+    Recipe::of(&made, "r").unwrap().save(&recipe).unwrap();
     let out = dir.join("out.parquet");
     let printed = ok(&["apply", s(&recipe), s(&path), "-o", s(&out)]);
     assert_eq!(printed, format!("Applied 2 steps; saved {}\n", s(&out)));

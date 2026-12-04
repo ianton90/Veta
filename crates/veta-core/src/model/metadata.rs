@@ -1,7 +1,8 @@
 //! File metadata, writer settings and the physical layout of a file.
 
 /// File-level metadata stored in the Parquet footer.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct FileMetadata {
     /// Key/value pairs, in file order. Parquet allows a key without a value.
     pub key_value: Vec<KeyValue>,
@@ -27,7 +28,7 @@ impl FileMetadata {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct KeyValue {
     pub key: String,
     pub value: Option<String>,
@@ -59,7 +60,8 @@ pub struct RowGroupInfo {
 ///
 /// For opened files these are recovered from the file's metadata so that
 /// saving keeps the original layout. New documents get [`Default`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct WriterSettings {
     pub format_version: FormatVersion,
     /// Maximum rows per row group.
@@ -98,7 +100,8 @@ pub enum FormatVersion {
     V2,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct ColumnSettings {
     pub compression: Compression,
     /// Data encoding used when not dictionary-encoded, or when the dictionary
@@ -135,7 +138,8 @@ pub enum Compression {
     Lz4Raw,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Encoding {
     Plain,
     DeltaBinaryPacked,
@@ -146,7 +150,10 @@ pub enum Encoding {
 }
 
 /// Which statistics are written for a column.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum StatisticsLevel {
     None,
     /// Per column chunk (row group).
@@ -380,3 +387,23 @@ mod tests {
         assert_eq!("chunk".parse(), Ok(StatisticsLevel::Chunk));
     }
 }
+
+/// Written as their text (`zstd(3)`, `2.x`), read back with `FromStr`.
+macro_rules! serde_as_text {
+    ($($t:ty),+) => {$(
+        impl serde::Serialize for $t {
+            fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+                s.collect_str(self)
+            }
+        }
+
+        impl<'de> serde::Deserialize<'de> for $t {
+            fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+                let text = <String as serde::Deserialize>::deserialize(d)?;
+                text.parse().map_err(serde::de::Error::custom)
+            }
+        }
+    )+};
+}
+
+serde_as_text!(Compression, FormatVersion);

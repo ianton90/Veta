@@ -7,6 +7,10 @@ use crate::*;
 use clap::CommandFactory;
 use veta_testkit::{TempDir, fixtures};
 
+fn read(file: &std::path::Path) -> veta_core::DataFrame {
+    veta_core::read_parquet(file, false).unwrap()
+}
+
 fn parse_args(args: &[&str]) -> Command {
     Cli::try_parse_from(args).unwrap().command
 }
@@ -226,98 +230,41 @@ fn apply_runs_a_recipe() {
     let file = dir.join("mixed.parquet");
     fixtures::mixed_settings(&file);
     let recipe = dir.join("r.json");
-    std::fs::write(
-        &recipe,
-        r#"{
-  "format": "veta-recipe",
-  "version": 1,
-  "steps": [
-{ "order": 1, "type": "filter", "settings": {
-    "match_all": true,
-    "conditions": [{ "column": "name", "op": "equals", "value": "ana" }] } },
-{ "order": 2, "type": "sort", "settings": { "keys": [{ "column": "id", "descending": true }] } },
-{ "order": 3, "type": "custom_column", "settings": { "name": "twice", "expression": "id * 2", "at": 1 } }
-  ]
-}"#,
-    )
-    .unwrap();
+    let write = |steps: &str| {
+        let text = format!(r#"{{"format": "veta-recipe", "version": 2, "steps": [{steps}]}}"#);
+        std::fs::write(&recipe, text).unwrap();
+    };
+    let apply = |out: Option<&std::path::Path>| {
+        let mut args = vec![
+            "veta",
+            "apply",
+            recipe.to_str().unwrap(),
+            file.to_str().unwrap(),
+        ];
+        if let Some(out) = out {
+            args.extend(["-o", out.to_str().unwrap()]);
+        }
+        run_args(&args)
+    };
+    write(
+        r#"{"filter": {"condition": "[name] = \"ana\""}},
+           {"sort": {"keys": [["id", "desc"]]}},
+           {"apply_formula": {"name": "twice", "formula": "id * 2"}}"#,
+    );
     let out = dir.join("out.parquet");
-    let message = run_args(&[
-        "veta",
-        "apply",
-        recipe.to_str().unwrap(),
-        file.to_str().unwrap(),
-        "-o",
-        out.to_str().unwrap(),
-    ])
-    .unwrap();
+    let message = apply(Some(&out)).unwrap();
     assert!(message.starts_with("Applied 3 steps"), "{message}");
     let head = run_args(&["veta", "head", out.to_str().unwrap(), "-n", "1"]).unwrap();
     assert!(head.contains("995") && head.contains("1990"), "{head}");
 
-    // A last sort is written as it merges.
-    let text = std::fs::read_to_string(&recipe).unwrap();
-    let start = text.find("{ \"order\": 3").unwrap();
-    let end = text.rfind(']').unwrap();
-    std::fs::write(
-        &recipe,
-        format!(
-            "{}{}",
-            text[..start].trim_end().trim_end_matches(','),
-            &text[end..]
-        ),
-    )
-    .unwrap();
-    let message = run_args(&[
-        "veta",
-        "apply",
-        recipe.to_str().unwrap(),
-        file.to_str().unwrap(),
-        "-o",
-        out.to_str().unwrap(),
-    ])
-    .unwrap();
-    assert!(message.starts_with("Applied 2 steps"), "{message}");
-    let head = run_args(&["veta", "head", out.to_str().unwrap(), "-n", "1"]).unwrap();
-    assert!(head.contains("995") && !head.contains("1990"), "{head}");
-
-    let one_step =
-        |step: &str| format!(r#"{{"format": "veta-recipe", "version": 1, "steps": [{step}]}}"#);
-    // A step that doesn't apply stops before saving.
-    std::fs::write(
-        &recipe,
-        one_step(r#"{"order": 1, "type": "remove_columns", "settings": {"names": ["nope"]}}"#),
-    )
-    .unwrap();
-    let err = run_args(&[
-        "veta",
-        "apply",
-        recipe.to_str().unwrap(),
-        file.to_str().unwrap(),
-    ])
-    .unwrap_err();
-    assert!(err.contains("step 1"), "{err}");
-
-    // A cast whose error column isn't empty stops at the check.
-    std::fs::write(
-        &recipe,
-        r#"{"format": "veta-recipe", "version": 1, "steps": [
-          {"order": 1, "type": "cast", "settings": {"column": "name", "type": "int64", "on_error": "error_column"}},
-          {"order": 2, "type": "remove_empty_column", "settings": {"name": "name errors"}}
-        ]}"#,
-    )
-    .unwrap();
-    let err = run_args(&[
-        "veta",
-        "apply",
-        recipe.to_str().unwrap(),
-        file.to_str().unwrap(),
-    ])
-    .unwrap_err();
-    assert!(
-        err.contains("stopped at step 2") && err.contains("isn't empty"),
-        "{err}"
-    );
+    // A step that doesn't apply stops before saving, naming the step.
+    write(r#""reverse", {"drop_columns": {"columns": ["nope"]}}"#);
+    let err = apply(None).unwrap_err();
+    assert!(err.contains("step 2") && err.contains("nope"), "{err}");
+    // Old recipes are refused.
+    std::fs::write(&recipe, r#"{"format": "veta-recipe", "version": 1}"#).unwrap();
+    assert!(apply(None).unwrap_err().contains("version 1"));
+    assert_eq!(read(&file).num_rows().unwrap(), 1000);
 }
 
 #[test]
@@ -352,8 +299,8 @@ fn edit_commands_change_the_file() {
     run_args(&["veta", "move-column", f, "ok", "--to", "2"]).unwrap();
     run_args(&["veta", "remove-column", f, "score"]).unwrap();
 
-    let doc = Document::open(&file, OpenOptions::default()).unwrap();
-    assert_eq!(doc.num_rows(), 1000 + 2 - 3);
+    let doc = read(&file);
+    assert_eq!(doc.num_rows().unwrap(), 1000 + 2 - 3);
     let names: Vec<_> = doc
         .schema()
         .fields()
@@ -374,14 +321,10 @@ fn rows_at_top_bottom_and_ranges() {
     let file = dir.join("mixed.parquet");
     fixtures::mixed_settings(&file);
     let f = file.to_str().unwrap();
-    let rows = || {
-        Document::open(&file, OpenOptions::default())
-            .unwrap()
-            .num_rows()
-    };
+    let rows = || read(&file).num_rows().unwrap();
     let first_id = || {
-        let doc = Document::open(&file, OpenOptions::default()).unwrap();
-        veta_core::display::format_batch(&doc.read(0..1).unwrap()).unwrap()[0][0].clone()
+        let doc = read(&file);
+        veta_core::display::format_batch(&doc.head(1).unwrap()).unwrap()[0][0].clone()
     };
 
     run_args(&["veta", "insert-rows", f, "--top", "--count", "3"]).unwrap();
@@ -429,18 +372,8 @@ fn edit_to_output_leaves_source_alone() {
     ])
     .unwrap();
     assert!(text.starts_with("Saved"));
-    assert_eq!(
-        Document::open(&file, OpenOptions::default())
-            .unwrap()
-            .num_rows(),
-        1000
-    );
-    assert_eq!(
-        Document::open(&copy, OpenOptions::default())
-            .unwrap()
-            .num_rows(),
-        500
-    );
+    assert_eq!(read(&file).num_rows().unwrap(), 1000);
+    assert_eq!(read(&copy).num_rows().unwrap(), 500);
 }
 
 #[test]
@@ -509,8 +442,9 @@ fn writer_settings_command() {
         "100",
     ])
     .unwrap();
-    let doc = Document::open(&file, OpenOptions::default()).unwrap();
-    let name = doc.writer_settings().column("name");
+    let doc = read(&file);
+    let settings = doc.writer_settings();
+    let name = settings.column("name");
     assert!(matches!(name.compression, veta_core::Compression::Zstd(_)));
     assert_eq!(name.encoding, veta_core::Encoding::DeltaByteArray);
     assert_eq!(doc.file_info().unwrap().row_groups.len(), 10);
@@ -549,11 +483,6 @@ fn edit_errors_are_reported() {
     assert!(run_args(&["veta", "add-column", f, "x", "--type", "colour"]).is_err());
     assert!(run_args(&["veta", "remove-column", f, "nope"]).is_err());
     // Nothing was written by the failed commands.
-    assert!(
-        !Document::open(&file, OpenOptions::default())
-            .unwrap()
-            .is_modified()
-    );
     assert_eq!(
         output(Command::Head {
             file: file.clone(),

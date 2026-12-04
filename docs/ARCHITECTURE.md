@@ -451,10 +451,11 @@ veta-cli apply <recipe.json> <file>        # run steps saved from the GUI
 
 Rows and positions are numbered from 1, as in the GUI. Commands that modify
 write in place unless `-o FILE` is given.
-Recipes (`veta_core::recipe`) are JSON: metadata (`format`, `version`, `name`,
-`created_with`, `source_file`) and a `steps` array; each step has `order`,
-`type` and `settings`. No descriptions: front ends name steps in their own
-language (older recipes' `description` fields are ignored).
+The CLI runs on `DataFrame` (#221): it reads Parquet files lazily, adds the
+command's steps and writes the result (to a temporary file renamed over the
+original). `stats` gives exact statistics from `describe()` (count is of
+values, nulls apart). Recipes are version 2 (see "Step lists and recipes");
+a step that fails stops `apply`, naming it, before anything is written.
 
 ## Testing
 

@@ -16,6 +16,7 @@ use crate::error::{Result, invalid};
 use crate::expr::{Invalid, parse};
 use crate::files::convert::CsvOptions;
 use crate::frame::{DataFrame, Fill, Order, ReplaceOptions};
+use crate::model::{FileMetadata, WriterSettings};
 use crate::ops::{Columns, Keep};
 use crate::plan::Rows;
 use crate::transforms::cast::CastOptions;
@@ -194,6 +195,14 @@ pub enum Op {
     Set {
         cells: Vec<Cell>,
     },
+
+    // Files.
+    SetMetadata {
+        metadata: FileMetadata,
+    },
+    SetWriterSettings {
+        settings: WriterSettings,
+    },
 }
 
 /// What [`Op::FillNull`] fills with: `{"value": "0"}`, `"down"` or `"up"`.
@@ -326,6 +335,8 @@ impl Op {
                 }
                 Ok(df)
             }
+            Op::SetMetadata { metadata } => df.set_metadata(metadata.clone()),
+            Op::SetWriterSettings { settings } => df.set_writer_settings(settings.clone()),
         }
     }
 }

@@ -5,10 +5,11 @@ use std::path::Path;
 
 use super::DataFrame;
 use crate::error::Result;
-use crate::files::convert::{CsvExportOptions, ExportFormat, write_export};
+use crate::files::convert::{CsvExportOptions, ExportFormat, ImportReport, write_export};
 use crate::files::parquet::write_batches;
 use crate::files::replace::Replacement;
-use crate::model::WriterSettings;
+use crate::model::{FileInfo, FileMetadata, WriterSettings};
+use crate::ops::{SetMetadata, SetWriterSettings};
 use crate::plan::Task;
 
 impl DataFrame {
@@ -16,6 +17,34 @@ impl DataFrame {
     /// other sources), to write it back alike.
     pub fn writer_settings(&self) -> WriterSettings {
         self.node.file.writer.clone()
+    }
+
+    /// The metadata a Parquet file is written with: that of the file read
+    /// last, as changed by [`Self::set_metadata`].
+    pub fn metadata(&self) -> FileMetadata {
+        self.node.file.metadata.clone()
+    }
+
+    /// The layout of the Parquet file read last (sizes, row groups).
+    pub fn file_info(&self) -> Option<FileInfo> {
+        self.node.file.info.clone()
+    }
+
+    /// What reading the CSV file read last found: values that didn't fit
+    /// their column's type, and what became of them.
+    pub fn import_report(&self) -> Option<ImportReport> {
+        self.node.file.report.clone()
+    }
+
+    /// With this metadata, for the Parquet files it writes (a step).
+    pub fn set_metadata(&self, metadata: FileMetadata) -> Result<Self> {
+        self.then(SetMetadata(metadata))
+    }
+
+    /// With these writer settings, those [`Self::writer_settings`] gives
+    /// (a step).
+    pub fn set_writer_settings(&self, settings: WriterSettings) -> Result<Self> {
+        self.then(SetWriterSettings(settings))
     }
 
     /// Writes a Parquet file with `settings`:

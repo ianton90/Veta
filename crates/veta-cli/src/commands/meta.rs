@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use clap::{Args, Subcommand, ValueEnum};
 use veta_core::model::KeyValue;
-use veta_core::{Command, Compression, Document, Encoding, FormatVersion, StatisticsLevel};
+use veta_core::{Compression, DataFrame, Encoding, FormatVersion, StatisticsLevel};
 
 use super::*;
 use crate::Error;
@@ -166,53 +166,55 @@ pub fn meta(command: MetaCommand, out: &mut impl Write) -> Result<(), Error> {
             value,
             scope,
             output,
-        } => edit(&file, &output, out, |doc| match &scope.column {
-            None => Ok(vec![Command::SetMetadata {
-                key,
-                value: Some(value),
-            }]),
-            Some(column) => {
-                let mut entries = metadata_of(doc, &scope)?;
-                match entries.iter_mut().find(|kv| kv.key == key) {
-                    Some(kv) => kv.value = Some(value),
-                    None => entries.push(KeyValue {
-                        key,
-                        value: Some(value),
-                    }),
-                }
-                Ok(vec![Command::ReplaceColumnMetadata {
-                    column: column.clone(),
-                    entries,
-                }])
+        } => edit(&file, &output, out, |doc| {
+            let mut entries = metadata_of(&doc, &scope)?;
+            match entries.iter_mut().find(|kv| kv.key == key) {
+                Some(kv) => kv.value = Some(value),
+                None => entries.push(KeyValue {
+                    key,
+                    value: Some(value),
+                }),
             }
+            with_metadata(doc, &scope, entries)
         }),
         MetaCommand::Remove {
             file,
             key,
             scope,
             output,
-        } => edit(&file, &output, out, |doc| match &scope.column {
-            None => Ok(vec![Command::RemoveMetadata { key }]),
-            Some(column) => {
-                let mut entries = metadata_of(doc, &scope)?;
-                let before = entries.len();
-                entries.retain(|kv| kv.key != key);
-                if entries.len() == before {
-                    return Err(Error::Usage(format!("no metadata key {key:?}")));
-                }
-                Ok(vec![Command::ReplaceColumnMetadata {
-                    column: column.clone(),
-                    entries,
-                }])
+        } => edit(&file, &output, out, |doc| {
+            let mut entries = metadata_of(&doc, &scope)?;
+            let before = entries.len();
+            entries.retain(|kv| kv.key != key);
+            if entries.len() == before {
+                return Err(Error::Usage(format!("no metadata key {key:?}")));
             }
+            with_metadata(doc, &scope, entries)
         }),
     }
 }
 
 /// The file's metadata, or a column's (sorted by key).
-fn metadata_of(doc: &Document, scope: &Scope) -> Result<Vec<KeyValue>, Error> {
+/// `doc` with `entries` as the file's metadata, or the scope's column's.
+fn with_metadata(
+    doc: DataFrame,
+    scope: &Scope,
+    entries: Vec<KeyValue>,
+) -> Result<DataFrame, Error> {
+    let mut metadata = doc.metadata();
+    match &scope.column {
+        None => metadata.key_value = entries,
+        Some(column) => match metadata.columns.iter_mut().find(|(c, _)| c == column) {
+            Some((_, existing)) => *existing = entries,
+            None => metadata.columns.push((column.clone(), entries)),
+        },
+    }
+    Ok(doc.set_metadata(metadata)?)
+}
+
+fn metadata_of(doc: &DataFrame, scope: &Scope) -> Result<Vec<KeyValue>, Error> {
     let Some(column) = &scope.column else {
-        return Ok(doc.metadata().key_value.clone());
+        return Ok(doc.metadata().key_value);
     };
     if let Some(entries) = doc.metadata().column(column) {
         return Ok(entries.to_vec());
@@ -248,7 +250,7 @@ pub fn writer_settings(args: WriterArgs, out: &mut impl Write) -> Result<(), Err
     let output = args.output.clone();
     edit(&args.file.clone(), &output, out, |doc| {
         let schema = doc.schema();
-        let mut settings = doc.writer_settings().clone();
+        let mut settings = doc.writer_settings();
         if let Some(rows) = args.row_group_rows {
             settings.max_row_group_rows = rows;
         }
@@ -310,7 +312,7 @@ pub fn writer_settings(args: WriterArgs, out: &mut impl Write) -> Result<(), Err
                 d.bloom_filter = b == Toggle::On;
             }
         }
-        Ok(vec![Command::SetWriterSettings(settings)])
+        Ok(doc.set_writer_settings(settings)?)
     })
 }
 

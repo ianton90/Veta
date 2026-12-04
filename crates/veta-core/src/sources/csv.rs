@@ -30,11 +30,14 @@ impl Step for ReadCsv {
     fn plan(&self, _input: &Arc<Node>, context: &Context) -> Result<Planned> {
         let budget = crate::memory::budget();
         let mut progress = reading(context);
-        let (data, _report) = read_csv_data(&self.path, &self.options, budget, &mut progress)?;
+        let (data, report) = read_csv_data(&self.path, &self.options, budget, &mut progress)?;
         Ok(Planned {
             schema: data.schema(),
             effect: Effect::Data(data),
-            file: Some(FileSettings::default()),
+            file: Some(FileSettings {
+                report: Some(report),
+                ..FileSettings::default()
+            }),
         })
     }
 }

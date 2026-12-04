@@ -15,7 +15,8 @@ use super::progress::Progress;
 use super::rows::Selection;
 use super::store::Table;
 use crate::error::{Error, Result, invalid};
-use crate::model::{FileMetadata, WriterSettings};
+use crate::files::convert::ImportReport;
+use crate::model::{FileInfo, FileMetadata, WriterSettings};
 use crate::recipe::Op;
 use crate::source::DataSource;
 
@@ -82,6 +83,10 @@ pub(crate) struct Planned {
 pub(crate) struct FileSettings {
     pub(crate) metadata: FileMetadata,
     pub(crate) writer: WriterSettings,
+    /// The layout of the file read, for Parquet files.
+    pub(crate) info: Option<FileInfo>,
+    /// What reading a CSV file found (values that didn't fit their type).
+    pub(crate) report: Option<ImportReport>,
 }
 
 /// One kind of step. A new transformation is a new type implementing this

@@ -13,8 +13,8 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use clap::Args;
+use veta_core::DataFrame;
 use veta_core::display::parse_type_name;
-use veta_core::{Command, Document, controller};
 
 use crate::Error;
 
@@ -25,19 +25,17 @@ pub struct Output {
     pub output: Option<PathBuf>,
 }
 
-/// Opens `file`, runs the commands `build` returns, and saves.
+/// Reads `file`, adds the steps `build` adds, and writes the result (in
+/// place, or to `--output`) with the frame's writer settings.
 pub fn edit(
     file: &Path,
     output: &Output,
     out: &mut impl Write,
-    build: impl FnOnce(&Document) -> Result<Vec<Command>, Error>,
+    build: impl FnOnce(DataFrame) -> Result<DataFrame, Error>,
 ) -> Result<(), Error> {
-    let mut doc = crate::open(file)?;
-    for command in build(&doc)? {
-        controller::execute(&mut doc, command)?;
-    }
-    doc.save(output.output.clone())?;
+    let df = build(crate::open(file)?)?;
     let target = output.output.as_deref().unwrap_or(file);
+    df.write_parquet(target, &df.writer_settings())?;
     writeln!(out, "Saved {}", target.display())?;
     Ok(())
 }
