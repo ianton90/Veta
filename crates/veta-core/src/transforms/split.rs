@@ -22,7 +22,10 @@ pub struct Split {
     pub by: SplitBy,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+/// In a recipe: `{"delimiter": {"delimiter": ",", "parts": 2}}` or
+/// `{"positions": [3, 5]}`.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum SplitBy {
     /// At each occurrence of `delimiter`, into at most `parts` columns; the
     /// last one keeps the rest of the text.

@@ -13,6 +13,7 @@ mod ops;
 mod parallel;
 mod plan;
 pub mod profile;
+pub mod recipe;
 mod sources;
 pub mod stats;
 pub mod steps;
@@ -22,7 +23,7 @@ pub mod values;
 // Short paths for the modules the GUI and CLI use most.
 pub use controller::{command, rows};
 pub use files::parquet as io;
-pub use files::{convert, recipe, source};
+pub use files::{convert, source};
 pub use model::history;
 pub use values::{clipboard, display};
 

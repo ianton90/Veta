@@ -9,6 +9,7 @@ use arrow::record_batch::RecordBatch;
 use crate::error::{Result, invalid};
 use crate::plan::store::Table;
 use crate::plan::{Context, Effect, Node, Planned, Step, Task};
+use crate::recipe::{FillWith, Op};
 use crate::transforms::fill::{carry_out, fill};
 
 /// Fills the nulls of `column` with the nearest value above it, or below
@@ -21,6 +22,16 @@ pub(crate) struct FillNearest {
 }
 
 impl Step for FillNearest {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::FillNull {
+            column: self.column.clone(),
+            with: match self.up {
+                true => FillWith::Up,
+                false => FillWith::Down,
+            },
+        })
+    }
+
     fn plan(&self, input: &Arc<Node>, _context: &Context) -> Result<Planned> {
         input
             .schema()

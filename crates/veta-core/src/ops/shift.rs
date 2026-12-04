@@ -9,6 +9,7 @@ use arrow::compute::concat;
 use super::Columns;
 use crate::error::Result;
 use crate::plan::{Col, Context, Effect, Node, Planned, Step};
+use crate::recipe::Op;
 
 /// Moves the values of `columns` down by `rows` (up when negative); the
 /// rows left empty become null.
@@ -19,6 +20,18 @@ pub(crate) struct Shift {
 }
 
 impl Step for Shift {
+    fn op(&self) -> Result<Op> {
+        let rows = self.rows;
+        Ok(match &self.columns {
+            // `shift` takes one column; `shift_all` every one.
+            Columns::Names(names) if names.len() == 1 => Op::Shift {
+                column: names[0].clone(),
+                rows,
+            },
+            _ => Op::ShiftAll { rows },
+        })
+    }
+
     fn plan(&self, input: &Arc<Node>, _context: &Context) -> Result<Planned> {
         let shifted = self.columns.positions(input.schema())?;
         let mut new = 0;

@@ -11,6 +11,7 @@ use std::sync::Arc;
 use crate::error::Result;
 use crate::plan::store::Table;
 use crate::plan::{Context, Effect, FileSettings, Node, Planned, Step, Task};
+use crate::recipe::Op;
 use crate::source::DataSource;
 
 pub(crate) use csv::ReadCsv;
@@ -34,6 +35,10 @@ fn reading(context: &Context) -> impl FnMut(f32) -> bool + '_ {
 pub(crate) struct Batches(pub(crate) Arc<Table>);
 
 impl Step for Batches {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::Data)
+    }
+
     fn plan(&self, _input: &Arc<Node>, _context: &Context) -> Result<Planned> {
         Ok(Planned {
             schema: self.0.schema(),

@@ -253,3 +253,13 @@ fn large_derived_columns_spill_and_write() {
     );
     let _ = Float64Array::from(vec![1.0]);
 }
+
+#[test]
+fn shift_all_after_rows_reordered() {
+    // Every column shifted reads none of the input's as they are.
+    let df = frame(20).reverse().unwrap().shift_all(1).unwrap();
+    let kept = df.buffer().unwrap();
+    assert_eq!(ints(&kept, "id")[..3], [None, Some(19), Some(18)]);
+    let sampled = frame(20).sample(0.5, 3).unwrap().shift_all(-1).unwrap();
+    assert!(sampled.buffer().is_ok());
+}

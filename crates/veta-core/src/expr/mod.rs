@@ -65,9 +65,11 @@ pub(crate) use whole::Prepared;
 /// What a formula does with a value it can't compute: a root of a negative
 /// number, a logarithm of zero, a division by zero, a value that doesn't
 /// convert.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Invalid {
     /// Decimals become NaN or infinity (IEEE 754), other values null.
+    #[default]
     Nan,
     /// The step stops at the first one, naming its row and the operation.
     Fail,

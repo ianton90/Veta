@@ -4,7 +4,7 @@
 
 use veta_core::controller::{execute, undo};
 use veta_core::display::format_batch;
-use veta_core::recipe::{RecipeInfo, from_json, to_json};
+use veta_core::files::recipe::{RecipeInfo, from_json, to_json};
 use veta_core::steps::Step;
 use veta_core::steps::{Condition, CustomColumn, Filter, FilterOp, Sort, SortKey, Status};
 use veta_core::{Command, Document, OpenOptions};

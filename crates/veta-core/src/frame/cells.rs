@@ -84,7 +84,13 @@ impl DataFrame {
         let edits = self.node.clone();
         let rebuild = move || read_all(&edits, &columns, None);
         let table = Table::with_rebuild(schema, batches, Some(Box::new(rebuild)))?;
-        let snapshot = base.push(Arc::new(Snapshot(table)), &self.context())?;
+        let snapshot = base.push(
+            Arc::new(Snapshot {
+                table,
+                edits: cells.clone(),
+            }),
+            &self.context(),
+        )?;
         // The edits' own undo entries go: the frame before them is undone to.
         let history = self.history.as_ref().map(|h| {
             h.without_top(|n| {

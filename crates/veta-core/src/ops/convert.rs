@@ -10,10 +10,19 @@ use arrow::record_batch::RecordBatch;
 
 use super::derive::ColumnOp;
 use crate::error::{Result, invalid};
+use crate::recipe::{FillWith, Op, value_text};
 use crate::transforms::cast::Cast;
 use crate::transforms::text::{Replace, TextOp, map_columns};
 
 impl ColumnOp for Cast {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::Cast {
+            column: self.column.clone(),
+            to: self.to.clone(),
+            options: self.options.clone(),
+        })
+    }
+
     fn reads(&self, _schema: &Schema) -> Vec<String> {
         vec![self.column.clone()]
     }
@@ -33,6 +42,16 @@ impl ColumnOp for Cast {
 }
 
 impl ColumnOp for Replace {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::Replace {
+            column: self.column.clone(),
+            find: self.find.clone(),
+            with: self.with.clone(),
+            whole_cell: self.whole_cell,
+            case_sensitive: self.case_sensitive,
+        })
+    }
+
     fn reads(&self, _schema: &Schema) -> Vec<String> {
         vec![self.column.clone()]
     }
@@ -62,6 +81,13 @@ pub(crate) struct FormatText {
 }
 
 impl ColumnOp for FormatText {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::FormatText {
+            columns: self.columns.clone(),
+            op: self.op,
+        })
+    }
+
     fn reads(&self, _schema: &Schema) -> Vec<String> {
         self.columns.clone()
     }
@@ -89,6 +115,13 @@ pub(crate) struct FillValue {
 }
 
 impl ColumnOp for FillValue {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::FillNull {
+            column: self.column.clone(),
+            with: FillWith::Value(value_text(&self.value)?),
+        })
+    }
+
     fn reads(&self, _schema: &Schema) -> Vec<String> {
         vec![self.column.clone()]
     }

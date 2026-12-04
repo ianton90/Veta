@@ -8,11 +8,22 @@ use std::sync::Arc;
 use super::DataFrame;
 use crate::error::{Error, Result, invalid};
 use crate::plan::{Effect, Node, Step};
+use crate::recipe::Op;
 
 impl DataFrame {
     /// Steps, the source included.
     pub fn num_steps(&self) -> usize {
         self.node.chain().len()
+    }
+
+    /// Each step, the source included, as its method and settings.
+    pub fn ops(&self) -> Result<Vec<Op>> {
+        self.node
+            .chain()
+            .iter()
+            .filter_map(|n| n.step())
+            .map(|s| s.op())
+            .collect()
     }
 
     /// Without step `step` (counted from 0, the first source).

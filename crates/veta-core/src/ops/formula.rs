@@ -14,6 +14,12 @@ use crate::display::type_name;
 use crate::error::{Result, invalid};
 use crate::expr::{Expr, Invalid, Prepared, booleans, nulls_false};
 use crate::plan::{Context, Effect, Node, Planned, Rows, Selection, Step, Task};
+use crate::recipe::Op;
+
+/// `expr` as formula text.
+fn formula_text(expr: &Expr) -> Result<String> {
+    expr.to_formula().ok_or_else(|| invalid!(NoFormulaText))
+}
 
 /// The column `name` computed from `expr`: in place of a column of that
 /// name, or added at the end.
@@ -73,6 +79,14 @@ impl Formula {
 }
 
 impl ColumnOp for Formula {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::ApplyFormula {
+            name: self.name.clone(),
+            formula: formula_text(&self.expr)?,
+            invalid: self.invalid,
+        })
+    }
+
     fn reads(&self, schema: &Schema) -> Vec<String> {
         let mut reads = self.expr.columns();
         // A column it replaces is read too, so it isn't passed through.
@@ -159,6 +173,12 @@ impl Filter {
 }
 
 impl Step for Filter {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::Filter {
+            condition: formula_text(&self.condition)?,
+        })
+    }
+
     fn plan(&self, input: &Arc<Node>, _context: &Context) -> Result<Planned> {
         let t = self.condition.data_type(input.schema())?;
         if !matches!(t, DataType::Boolean | DataType::Null) {

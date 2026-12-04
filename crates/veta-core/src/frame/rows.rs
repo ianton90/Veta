@@ -11,7 +11,8 @@ use crate::ops::{
 use crate::transforms::sort::{Sort, SortKey};
 
 /// Ascending or descending, for [`DataFrame::sort`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Order {
     Asc,
     Desc,

@@ -60,8 +60,13 @@ veta-core/src/
   frame/                 the new core (#196): DataFrame (sources, modes,
                          inspecting, row and column methods), Column,
                          write.rs (Parquet, CSV, JSON), history.rs (undo,
-                         redo), steps.rs (edit, move, remove steps),
-                         cells.rs (set), value.rs (values for set)
+                         redo), steps.rs (list as Ops, edit, move,
+                         remove steps), cells.rs (set), value.rs
+                         (values for set)
+  recipe/                Op (each step as its DataFrame method and
+                         settings: step lists, recipes), Recipe (JSON
+                         version 2), text.rs (types, columns, rows,
+                         paths and values as recipe text)
   plan/                  nodes (a step each, pointing to the one before),
                          the Step trait and Effect, row selections
                          (ranges, list or mask), stored tables (memory,
@@ -653,10 +658,33 @@ depends only on its number and the seed, so every column gets the same rows
 and the same seed always picks them again. Statistics on a sample are
 statistics on `df.sample(..)?`.
 
+### Step lists and recipes
+
+`df.ops()` gives each step, the source included, as an `Op`: the
+`DataFrame` method that adds it and its settings (`Op::Filter { condition
+}`, `Op::Sort { keys, nulls_first }`, …), formulas and filters as formula
+text. Front ends name and list steps from it; `op.apply(&df)` adds it again
+through the method. A `Recipe` (decision 96) is the `Op`s after the last
+source, as readable JSON, one entry per step named after its method:
+
+```json
+{ "format": "veta-recipe", "version": 2, "name": "sales",
+  "created_with": "veta 0.7.0", "source_file": "sales.parquet",
+  "steps": [
+    { "filter": { "condition": "[amount] > 100" } },
+    { "apply_formula": { "name": "net", "formula": "[amount] * 0.79" } },
+    { "sort": { "keys": [["net", "desc"]] } },
+    "reverse" ] }
+```
+
+`Recipe::of(&df, name)`, `recipe.apply(&df)` (stops at the first step
+that fails, naming it), `to_json`/`from_json`, `save`/`load`.
+
 ### Adding transformations
 
 Each kind of step is one type, in its own file, implementing `Step`:
 
+- `op`: the step as an `Op` (add a variant, and its `apply`);
 - `plan`: given the input node (its columns and types), is the step valid,
   what columns come out, and how the output is read (`Effect`): from new
   data (sources), as input columns (picked, renamed, moved), as input rows

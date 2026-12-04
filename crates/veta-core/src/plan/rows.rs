@@ -11,7 +11,7 @@ use crate::error::{Result, invalid};
 
 /// Rows given to a method: all of them (`..`), a range, a list of row
 /// numbers or a mask with one value per row (`true` picks the row).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Rows {
     All,
     Range(Range<usize>),

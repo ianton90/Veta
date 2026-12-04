@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use veta_core::display::format_batch;
-use veta_core::recipe::{RecipeInfo, to_json};
+use veta_core::files::recipe::{RecipeInfo, to_json};
 use veta_core::steps::{Sort, SortKey, Step};
 use veta_core::{Document, OpenOptions};
 use veta_testkit::{TempDir, fixtures};

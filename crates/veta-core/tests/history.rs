@@ -165,6 +165,18 @@ fn many_cell_edits_are_grouped() {
     let ids_now = ids(&edited);
     assert_eq!(ids_now[..3], [0, -1, -2]);
     assert_eq!(ids_now[199..201], [-199, 200]);
+    // Grouped, they still list as edits, in order.
+    let cells: Vec<_> = edited
+        .ops()
+        .unwrap()
+        .into_iter()
+        .flat_map(|op| match op {
+            veta_core::recipe::Op::Set { cells } => cells,
+            _ => Vec::new(),
+        })
+        .collect();
+    assert_eq!(cells.len(), 200);
+    assert_eq!(cells[199].value.as_deref(), Some("-199"));
     // The grouped edits are undone as one, back past the first of them.
     let mut back = edited.clone();
     let mut undos = 0;

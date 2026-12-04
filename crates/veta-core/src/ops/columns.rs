@@ -11,10 +11,11 @@ use super::derive::ColumnOp;
 
 use crate::error::{Result, invalid};
 use crate::plan::{Context, Effect, Node, Planned, Step};
+use crate::recipe::Op;
 
 /// Columns given to a method: all of them (`..`), names, positions or a
 /// mask with one value per column (`true` picks the column).
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Columns {
     All,
     Names(Vec<String>),
@@ -134,6 +135,14 @@ pub(crate) struct KeepColumns {
 }
 
 impl Step for KeepColumns {
+    fn op(&self) -> Result<Op> {
+        let columns = self.columns.clone();
+        Ok(match self.drop {
+            true => Op::DropColumns { columns },
+            false => Op::KeepColumns { columns },
+        })
+    }
+
     fn plan(&self, input: &Arc<Node>, _context: &Context) -> Result<Planned> {
         let mut positions = self.columns.positions(input.schema())?;
         if self.drop {
@@ -153,6 +162,12 @@ impl Step for KeepColumns {
 pub(crate) struct Rename(pub(crate) Vec<(String, String)>);
 
 impl Step for Rename {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::Rename {
+            names: self.0.clone(),
+        })
+    }
+
     fn plan(&self, input: &Arc<Node>, _context: &Context) -> Result<Planned> {
         let schema = input.schema();
         let mut fields: Vec<Field> = schema.fields().iter().map(|f| f.as_ref().clone()).collect();
@@ -187,6 +202,18 @@ pub(crate) enum Reorder {
 }
 
 impl Step for Reorder {
+    fn op(&self) -> Result<Op> {
+        Ok(match self {
+            Reorder::Move { columns, at } => Op::MoveColumns {
+                columns: columns.clone(),
+                at: *at,
+            },
+            Reorder::All(columns) => Op::ReorderColumns {
+                columns: columns.clone(),
+            },
+        })
+    }
+
     fn plan(&self, input: &Arc<Node>, _context: &Context) -> Result<Planned> {
         let schema = input.schema();
         let count = schema.fields().len();
@@ -225,6 +252,14 @@ pub(crate) struct InsertColumn {
 }
 
 impl ColumnOp for InsertColumn {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::InsertColumn {
+            name: self.name.clone(),
+            data_type: self.data_type.clone(),
+            at: self.at,
+        })
+    }
+
     fn reads(&self, _schema: &Schema) -> Vec<String> {
         Vec::new()
     }

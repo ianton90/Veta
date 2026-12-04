@@ -13,6 +13,7 @@ use arrow::record_batch::RecordBatch;
 
 use crate::error::{Result, invalid};
 use crate::plan::{Col, Context, Effect, Node, Planned, Step};
+use crate::recipe::Op;
 
 /// A step that makes columns from columns, row for row.
 pub(crate) trait ColumnOp: fmt::Debug + Send + Sync {
@@ -22,6 +23,9 @@ pub(crate) trait ColumnOp: fmt::Debug + Send + Sync {
     /// Checks it against `schema` and gives the output fields. Fields not
     /// read keep their place and name; read ones may change, move or go.
     fn fields(&self, schema: &Schema) -> Result<Vec<Field>>;
+
+    /// As [`Step::op`].
+    fn op(&self) -> Result<Op>;
 
     /// The output of `batch`, which holds only the columns read and starts
     /// at row `first_row` of the input; `schema` is [`Self::fields`] of the
@@ -47,6 +51,10 @@ pub(crate) trait ColumnOp: fmt::Debug + Send + Sync {
 }
 
 impl<T: ColumnOp> Step for T {
+    fn op(&self) -> Result<Op> {
+        ColumnOp::op(self)
+    }
+
     fn plan(&self, input: &Arc<Node>, _context: &Context) -> Result<Planned> {
         let schema = input.schema();
         let output = Schema::new_with_metadata(self.fields(schema)?, schema.metadata().clone());

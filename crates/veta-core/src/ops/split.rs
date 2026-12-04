@@ -7,9 +7,17 @@ use arrow::record_batch::RecordBatch;
 
 use super::derive::ColumnOp;
 use crate::error::Result;
+use crate::recipe::Op;
 use crate::transforms::split::{Merge, Split};
 
 impl ColumnOp for Split {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::Split {
+            column: self.column.clone(),
+            by: self.by.clone(),
+        })
+    }
+
     fn reads(&self, _schema: &Schema) -> Vec<String> {
         vec![self.column.clone()]
     }
@@ -29,6 +37,14 @@ impl ColumnOp for Split {
 }
 
 impl ColumnOp for Merge {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::MergeColumns {
+            columns: self.columns.clone(),
+            separator: self.separator.clone(),
+            name: self.name.clone(),
+        })
+    }
+
     fn reads(&self, _schema: &Schema) -> Vec<String> {
         self.columns.clone()
     }

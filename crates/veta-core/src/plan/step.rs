@@ -16,6 +16,7 @@ use super::rows::Selection;
 use super::store::Table;
 use crate::error::{Error, Result, invalid};
 use crate::model::{FileMetadata, WriterSettings};
+use crate::recipe::Op;
 use crate::source::DataSource;
 
 /// Where a column of a deriving step's output comes from.
@@ -90,6 +91,10 @@ pub(crate) trait Step: fmt::Debug + Send + Sync {
     /// comes out. Data isn't read, except by sources, which read a file's
     /// footer, or the whole file unless the context is lazy.
     fn plan(&self, input: &Arc<Node>, context: &Context) -> Result<Planned>;
+
+    /// The step as its [`DataFrame`](crate::frame::DataFrame) method and
+    /// settings, for step lists and recipes.
+    fn op(&self) -> Result<Op>;
 
     /// For [`Effect::Derived`]: the new columns for input rows `rows`.
     fn derive(&self, _input: &Arc<Node>, _rows: Range<usize>) -> Result<Vec<ArrayRef>> {

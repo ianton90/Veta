@@ -27,7 +27,8 @@ pub struct Cast {
 }
 
 /// How text is read when converting it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct CastOptions {
     /// Decimal separator in numbers.
     pub decimal: char,
@@ -50,7 +51,8 @@ impl Default for CastOptions {
 }
 
 /// What happens to values that can't be converted.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum OnError {
     /// They become null.
     Null,

@@ -15,6 +15,7 @@ use super::Columns;
 use crate::error::{Result, invalid};
 use crate::plan::store::Table;
 use crate::plan::{Context, Effect, Node, Planned, Rows, Selection, Step, Task};
+use crate::recipe::Op;
 use crate::steps::MAX_INSERT_ROWS;
 use crate::steps::PASS_ROWS;
 use crate::transforms::nested::{collect_fields, collect_groups, group_starts};
@@ -50,6 +51,14 @@ impl KeepRows {
 }
 
 impl Step for KeepRows {
+    fn op(&self) -> Result<Op> {
+        let rows = self.rows.clone();
+        Ok(match self.drop {
+            true => Op::DropRows { rows },
+            false => Op::KeepRows { rows },
+        })
+    }
+
     fn plan(&self, input: &Arc<Node>, _context: &Context) -> Result<Planned> {
         Ok(Planned {
             schema: input.schema().clone(),
@@ -64,6 +73,23 @@ impl Step for KeepRows {
 pub(crate) struct SortRows(pub(crate) Sort);
 
 impl Step for SortRows {
+    fn op(&self) -> Result<Op> {
+        let keys = &self.0.keys;
+        Ok(Op::Sort {
+            keys: keys
+                .iter()
+                .map(|k| {
+                    let order = match k.descending {
+                        true => crate::frame::Order::Desc,
+                        false => crate::frame::Order::Asc,
+                    };
+                    (k.column.clone(), order)
+                })
+                .collect(),
+            nulls_first: keys.first().is_some_and(|k| k.nulls_first),
+        })
+    }
+
     fn plan(&self, input: &Arc<Node>, _context: &Context) -> Result<Planned> {
         self.0.validate(input.schema())?;
         Ok(Planned {
@@ -138,6 +164,10 @@ impl Reverse {
 }
 
 impl Step for Reverse {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::Reverse)
+    }
+
     fn plan(&self, input: &Arc<Node>, _context: &Context) -> Result<Planned> {
         Ok(Planned {
             schema: input.schema().clone(),
@@ -183,6 +213,13 @@ fn mix(row: u64, seed: u64) -> u64 {
 }
 
 impl Step for Sample {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::Sample {
+            fraction: self.fraction,
+            seed: self.seed,
+        })
+    }
+
     fn plan(&self, input: &Arc<Node>, _context: &Context) -> Result<Planned> {
         Ok(Planned {
             schema: input.schema().clone(),
@@ -226,6 +263,13 @@ impl InsertRows {
 }
 
 impl Step for InsertRows {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::InsertRows {
+            at: self.at,
+            count: self.count,
+        })
+    }
+
     fn plan(&self, input: &Arc<Node>, _context: &Context) -> Result<Planned> {
         Ok(Planned {
             schema: self.schema(input)?,
@@ -254,6 +298,12 @@ impl DropNulls {
 }
 
 impl Step for DropNulls {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::DropNulls {
+            columns: self.0.clone(),
+        })
+    }
+
     fn plan(&self, input: &Arc<Node>, _context: &Context) -> Result<Planned> {
         self.positions(input.schema())?;
         Ok(Planned {
@@ -278,7 +328,8 @@ impl Step for DropNulls {
 }
 
 /// Which of rows with equal values [`DropDuplicates`] keeps.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Keep {
     /// The first of them.
     First,
@@ -311,6 +362,13 @@ impl DropDuplicates {
 }
 
 impl Step for DropDuplicates {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::Unique {
+            columns: self.columns.clone(),
+            keep: self.keep,
+        })
+    }
+
     fn plan(&self, input: &Arc<Node>, _context: &Context) -> Result<Planned> {
         self.converter(input.schema())?;
         Ok(Planned {
@@ -353,6 +411,10 @@ impl Step for DropDuplicates {
 pub(crate) struct Buffer;
 
 impl Step for Buffer {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::Buffer)
+    }
+
     fn plan(&self, input: &Arc<Node>, _context: &Context) -> Result<Planned> {
         Ok(Planned {
             schema: input.schema().clone(),
@@ -386,6 +448,13 @@ impl Implode {
 }
 
 impl Step for Implode {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::Implode {
+            keys: self.keys.clone(),
+            columns: self.columns.clone(),
+        })
+    }
+
     fn plan(&self, input: &Arc<Node>, _context: &Context) -> Result<Planned> {
         Ok(Planned {
             schema: self.schema(input)?,

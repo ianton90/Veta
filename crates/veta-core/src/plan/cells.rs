@@ -112,6 +112,11 @@ impl CellView {
             .collect()
     }
 
+    /// The edits seen, in the order made: column, row, new value.
+    pub(crate) fn edits(&self) -> Vec<(Arc<str>, usize, ArrayRef)> {
+        self.read().edits[..self.version].to_vec()
+    }
+
     /// `batch` (rows from `first_row` on) with the edits seen laid over.
     pub(crate) fn patch(&self, batch: &RecordBatch, first_row: usize) -> Result<Vec<ArrayRef>> {
         let rows = first_row..first_row + batch.num_rows();

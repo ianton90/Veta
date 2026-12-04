@@ -34,14 +34,14 @@ impl App {
                         .map(|n| n.trim_end_matches(".json").trim_end_matches(".recipe"))
                         .unwrap_or_default()
                         .to_owned();
-                    let info = veta_core::recipe::RecipeInfo {
+                    let info = veta_core::files::recipe::RecipeInfo {
                         name,
                         source_file: doc
                             .path()
                             .and_then(|p| p.file_name())
                             .map(|n| n.to_string_lossy().into_owned()),
                     };
-                    let result = veta_core::recipe::to_json(doc.steps(), &info)
+                    let result = veta_core::files::recipe::to_json(doc.steps(), &info)
                         .map_err(|e| error_text(&e))
                         .and_then(|text| std::fs::write(&path, text).map_err(io_text));
                     if let Err(e) = result {
@@ -105,7 +105,7 @@ impl App {
         } else {
             doc.schema()
         };
-        match veta_core::recipe::from_json(text, &schema) {
+        match veta_core::files::recipe::from_json(text, &schema) {
             Ok(steps) if steps.is_empty() => {
                 self.errors.push(tr("ST_MSG_RECIPE_EMPTY"));
             }

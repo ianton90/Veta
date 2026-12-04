@@ -11,6 +11,7 @@ use crate::display::PathPart;
 use crate::error::Result;
 use crate::plan::store::Table;
 use crate::plan::{Context, Effect, Node, Planned, Step, Task};
+use crate::recipe::Op;
 use crate::transforms::nested::{
     change_field, change_field_fields, expand_all, expand_levels, explode, explode_fields,
 };
@@ -24,6 +25,14 @@ pub(crate) struct Unnest {
 }
 
 impl ColumnOp for Unnest {
+    fn op(&self) -> Result<Op> {
+        let column = self.column.clone();
+        Ok(match self.all_levels {
+            true => Op::UnnestAll { column },
+            false => Op::Unnest { column },
+        })
+    }
+
     fn reads(&self, _schema: &Schema) -> Vec<String> {
         vec![self.column.clone()]
     }
@@ -54,6 +63,19 @@ pub(crate) struct ChangeField {
 }
 
 impl ColumnOp for ChangeField {
+    fn op(&self) -> Result<Op> {
+        let (column, path, name) = (self.column.clone(), self.path.clone(), self.name.clone());
+        Ok(match &self.add {
+            Some(data_type) => Op::AddField {
+                column,
+                path,
+                name,
+                data_type: data_type.clone(),
+            },
+            None => Op::RemoveField { column, path, name },
+        })
+    }
+
     fn reads(&self, _schema: &Schema) -> Vec<String> {
         vec![self.column.clone()]
     }
@@ -85,6 +107,12 @@ pub(crate) struct Explode {
 }
 
 impl Step for Explode {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::Explode {
+            column: self.column.clone(),
+        })
+    }
+
     fn plan(&self, input: &Arc<Node>, _context: &Context) -> Result<Planned> {
         let schema = input.schema();
         let fields = explode_fields(schema, &self.column)?;

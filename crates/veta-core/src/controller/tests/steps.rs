@@ -374,10 +374,10 @@ fn recipe_round_trip_onto_another_document() {
     )
     .unwrap();
     doc.compute_all().unwrap();
-    let text = crate::recipe::to_json(doc.steps(), &Default::default()).unwrap();
+    let text = crate::files::recipe::to_json(doc.steps(), &Default::default()).unwrap();
 
     let mut other = mixed(&dir);
-    let steps = crate::recipe::from_json(&text, &other.schema()).unwrap();
+    let steps = crate::files::recipe::from_json(&text, &other.schema()).unwrap();
     execute(&mut other, Command::AppendSteps { steps }).unwrap();
     other.compute_all().unwrap();
     let all = |d: &Document| format_batch(&d.read(0..1000).unwrap()).unwrap();
@@ -387,7 +387,7 @@ fn recipe_round_trip_onto_another_document() {
     assert!(other.steps().is_empty());
     assert!(execute(&mut other, Command::AppendSteps { steps: vec![] }).is_err());
     // Replacing: the recipe applies from the source, in one undo.
-    let recipe = crate::recipe::from_json(&text, &other.schema()).unwrap();
+    let recipe = crate::files::recipe::from_json(&text, &other.schema()).unwrap();
     execute(
         &mut other,
         Command::AppendSteps {

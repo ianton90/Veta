@@ -389,7 +389,16 @@ impl Node {
                 Col::New(_) => None,
             })
             .collect();
-        let from_input = self.parent().read(range.clone(), &input)?;
+        // None of the input's columns: not read (a read of no columns
+        // isn't a batch for every effect).
+        let from_input = match input.is_empty() {
+            true => Vec::new(),
+            false => self
+                .parent()
+                .read(range.clone(), &input)?
+                .columns()
+                .to_vec(),
+        };
         let wants_new = columns.iter().any(|&c| matches!(map[c], Col::New(_)));
         let new: Vec<ArrayRef> = match (wants_new, self.derived.get(), &self.step) {
             (false, _, _) | (true, None, None) => Vec::new(),
@@ -408,7 +417,7 @@ impl Node {
                 step.derive(input, range.clone())?
             }
         };
-        let mut from_input = from_input.columns().iter();
+        let mut from_input = from_input.iter();
         columns
             .iter()
             .zip(schema.fields())

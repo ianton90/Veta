@@ -15,6 +15,7 @@ use crate::error::Result;
 use crate::files::parquet::{check_row_counts, file_info, file_metadata, writer_settings};
 use crate::plan::store::Table;
 use crate::plan::{Context, Effect, FileSettings, Node, Planned, Step, Task};
+use crate::recipe::Op;
 use crate::source::{DataSource, PagedSource};
 
 /// Rows per batch of a file read into memory: few batches, so rows are
@@ -28,6 +29,12 @@ pub(crate) struct ReadParquet {
 }
 
 impl Step for ReadParquet {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::ReadParquet {
+            path: self.path.clone(),
+        })
+    }
+
     /// Reads the footer, and the whole file unless `lazy` or it decodes to
     /// more than the memory budget (it is then read as needed).
     fn plan(&self, _input: &Arc<Node>, context: &Context) -> Result<Planned> {
