@@ -31,7 +31,8 @@ crates/
   veta-fmt/    library: display formatting shared by the GUI and the CLI.
   veta-gui/    library: iced application (views + message → command mapping).
   veta-cli/    library: clap definitions + command runners.
-  veta/        binary: no args → GUI, subcommand → CLI.
+  veta/        binary: the desktop app (`veta [FILE]...`); arguments are for
+               the GUI only. The command line is `veta-cli`.
   veta-testkit/ dev-only: Parquet fixture generators, temp dirs.
 ```
 
