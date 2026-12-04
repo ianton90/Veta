@@ -22,6 +22,19 @@ pub(super) struct Total {
 }
 
 impl Function for Total {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        use crate::expr::formula::{boolean, call, number};
+        let x = args[0].clone();
+        Some(match self.stat {
+            Stat::Std(s) | Stat::Var(s) | Stat::Skew(s) | Stat::Kurtosis(s) => {
+                call(self.name(), &[x, boolean(s)])
+            }
+            Stat::Quantile(q) => call("quantile", &[x, number(q)]),
+            Stat::Len | Stat::CountNulls | Stat::Mode => return None,
+            _ => call(self.name(), &[x]),
+        })
+    }
+
     fn name(&self) -> &str {
         match self.stat {
             Stat::Sum => "sum",
@@ -132,6 +145,17 @@ pub(super) struct Pair {
 }
 
 impl Function for Pair {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        use crate::expr::formula::{boolean, call};
+        Some(match self.corr {
+            true => call("corr", args),
+            false => call(
+                "cov",
+                &[args[0].clone(), args[1].clone(), boolean(self.sample)],
+            ),
+        })
+    }
+
     fn name(&self) -> &str {
         match self.corr {
             true => "corr",

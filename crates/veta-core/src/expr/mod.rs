@@ -30,6 +30,7 @@
 
 mod arith;
 pub mod date;
+mod formula;
 mod function;
 pub mod list;
 mod logic;
@@ -54,6 +55,7 @@ use arrow::record_batch::RecordBatch;
 use crate::error::{Result, invalid};
 use crate::frame::IntoValue;
 
+pub use formula::{functions, parse};
 pub(crate) use function::{Eval, Function};
 pub use nulls::When;
 pub(crate) use prune::{ColumnStats, Groups};
@@ -85,6 +87,8 @@ enum Kind {
     /// One value (an array of length 1).
     Value(ArrayRef),
     Call(Arc<dyn Function>, Vec<Expr>),
+    /// An expression parsed from this formula text.
+    Formula(Arc<str>, Arc<Expr>),
 }
 
 impl fmt::Debug for Expr {
@@ -95,6 +99,7 @@ impl fmt::Debug for Expr {
                 true => write!(f, "null"),
                 false => write!(f, "{}", types::text_of(value, 0)),
             },
+            Kind::Formula(text, _) => write!(f, "{text}"),
             Kind::Call(function, args) => {
                 write!(f, "{}(", function.name())?;
                 for (i, arg) in args.iter().enumerate() {
@@ -149,6 +154,15 @@ impl Expr {
         Expr(Kind::Call(Arc::new(function), args))
     }
 
+    /// The value, when it is one value.
+    pub(crate) fn value(&self) -> Option<ArrayRef> {
+        match &self.0 {
+            Kind::Value(value) => Some(value.clone()),
+            Kind::Formula(_, expr) => expr.value(),
+            _ => None,
+        }
+    }
+
     /// The columns it reads, each once, in the order they appear.
     pub(crate) fn columns(&self) -> Vec<String> {
         let mut names = Vec::new();
@@ -161,6 +175,7 @@ impl Expr {
             Kind::Column(name) if !names.contains(name) => names.push(name.clone()),
             Kind::Column(_) | Kind::Value(_) => {}
             Kind::Call(_, args) => args.iter().for_each(|a| a.collect_columns(names)),
+            Kind::Formula(_, expr) => expr.collect_columns(names),
         }
     }
 
@@ -174,6 +189,7 @@ impl Expr {
                 .data_type()
                 .clone()),
             Kind::Value(value) => Ok(value.data_type().clone()),
+            Kind::Formula(_, expr) => expr.data_type(schema),
             Kind::Call(function, args) => {
                 let types = args
                     .iter()
@@ -223,6 +239,7 @@ impl Expr {
                 .ok_or_else(|| invalid!(ColumnNotFound, column = name))?
                 .clone()),
             Kind::Value(value) => Ok(repeat(value, at.rows)?),
+            Kind::Formula(_, expr) => expr.eval_at(at),
             Kind::Call(function, _) if function.whole_column() => {
                 at.prepared.get(function, at.first_row, at.rows)
             }

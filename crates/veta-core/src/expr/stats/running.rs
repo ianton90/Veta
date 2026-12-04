@@ -26,6 +26,10 @@ pub(super) struct Cum {
 }
 
 impl Function for Cum {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(crate::expr::formula::call(self.name(), args))
+    }
+
     fn name(&self) -> &str {
         match self.of {
             Of::Sum => "cum_sum",
@@ -113,6 +117,14 @@ pub(super) struct Diff {
 }
 
 impl Function for Diff {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        let n = crate::expr::formula::number(self.n);
+        Some(crate::expr::formula::call(
+            self.name(),
+            &[args[0].clone(), n],
+        ))
+    }
+
     fn name(&self) -> &str {
         match self.pct {
             true => "pct_change",
@@ -185,6 +197,13 @@ pub(super) enum Ranking {
 pub(super) struct Rank(pub(super) Ranking);
 
 impl Function for Rank {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        match self.0 {
+            Ranking::Average => None,
+            _ => Some(crate::expr::formula::call(self.name(), args)),
+        }
+    }
+
     fn name(&self) -> &str {
         match self.0 {
             Ranking::Min => "rank",
@@ -257,6 +276,15 @@ pub(super) struct Rolling {
 }
 
 impl Function for Rolling {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        use crate::expr::formula::{boolean, call};
+        let mut all = vec![args[0].clone(), self.window.to_string()];
+        if let Of::Std(sample) = self.of {
+            all.push(boolean(sample));
+        }
+        Some(call(self.name(), &all))
+    }
+
     fn name(&self) -> &str {
         match self.of {
             Of::Mean => "rolling_mean",

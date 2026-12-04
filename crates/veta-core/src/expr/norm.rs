@@ -137,6 +137,17 @@ struct Unit {
 }
 
 impl Function for Unit {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        let length = match self.length {
+            Length::L1 => "\"l1\"",
+            Length::L2 => "\"l2\"",
+            Length::Max => "\"max\"",
+        };
+        let mut all = args.to_vec();
+        all.push(length.into());
+        Some(super::formula::call("unit", &all))
+    }
+
     fn name(&self) -> &str {
         "unit"
     }

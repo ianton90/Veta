@@ -261,6 +261,7 @@ impl Expr {
                 .get(name)
                 .map_or(Bound::Unknown, Bound::Column),
             Kind::Value(value) => Bound::Value(value),
+            Kind::Formula(_, expr) => expr.bound(groups),
             // Totals and ranks depend on rows outside the group.
             Kind::Call(function, _) if function.whole_column() => Bound::Unknown,
             Kind::Call(function, args) => {

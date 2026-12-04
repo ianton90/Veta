@@ -163,6 +163,28 @@ enum Built {
 }
 
 impl Dist {
+    /// As a formula writes it: `normal(0, 1)`.
+    pub(crate) fn formula(&self) -> String {
+        use crate::expr::formula::number;
+        let params: Vec<String> = match self.0 {
+            Params::Normal(a, b)
+            | Params::LogNormal(a, b)
+            | Params::Uniform(a, b)
+            | Params::Gamma(a, b)
+            | Params::Beta(a, b)
+            | Params::FisherF(a, b)
+            | Params::Weibull(a, b)
+            | Params::NegativeBinomial(a, b) => vec![number(a), number(b)],
+            Params::Exponential(a)
+            | Params::StudentT(a)
+            | Params::ChiSquared(a)
+            | Params::Poisson(a) => vec![number(a)],
+            Params::Binomial(n, p) => vec![number(n), number(p)],
+            Params::Hypergeometric(a, b, c) => vec![number(a), number(b), number(c)],
+        };
+        crate::expr::formula::call(self.name(), &params)
+    }
+
     fn name(&self) -> &'static str {
         match self.0 {
             Params::Normal(..) => "normal",
@@ -290,6 +312,15 @@ pub fn rand(dist: Dist, seed: u64) -> Expr {
 }
 
 impl Function for Prob {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        use crate::expr::formula::{call, number};
+        let dist = self.dist.formula();
+        Some(match self.ask {
+            Ask::Rand(seed) => call("rand", &[dist, number(seed)]),
+            _ => call(self.name(), &[args[0].clone(), dist]),
+        })
+    }
+
     fn name(&self) -> &str {
         match self.ask {
             Ask::Pdf => "pdf",

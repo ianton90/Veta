@@ -38,6 +38,12 @@ pub(crate) trait Function: fmt::Debug + Send + Sync {
     fn bound(&self, _args: &[Bound], _rows: &[Range<usize>]) -> Option<Cond> {
         None
     }
+
+    /// Its formula text for arguments written `args` (see
+    /// [`super::formula`]); `None` when a formula can't write it.
+    fn formula(&self, _args: &[String]) -> Option<String> {
+        None
+    }
 }
 
 /// What an expression is evaluated over.

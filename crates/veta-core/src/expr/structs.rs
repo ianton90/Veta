@@ -42,6 +42,11 @@ fn with_nulls(array: &ArrayRef, parent: Option<&NullBuffer>) -> Result<ArrayRef>
 struct GetField(String);
 
 impl Function for GetField {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        let name = super::formula::quoted(&self.0);
+        Some(super::formula::call("field", &[args[0].clone(), name]))
+    }
+
     fn name(&self) -> &str {
         "field"
     }
@@ -83,6 +88,16 @@ pub fn of<N: Into<String>, E: Into<Expr>>(fields: impl IntoIterator<Item = (N, E
 struct Of(Vec<String>);
 
 impl Function for Of {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        let all: Vec<String> = self
+            .0
+            .iter()
+            .zip(args)
+            .flat_map(|(name, value)| [super::formula::quoted(name), value.clone()])
+            .collect();
+        Some(super::formula::call("struct", &all))
+    }
+
     fn name(&self) -> &str {
         "of"
     }
@@ -120,6 +135,14 @@ pub fn with_field(x: impl Into<Expr>, name: &str, value: impl Into<Expr>) -> Exp
 struct WithField(String);
 
 impl Function for WithField {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        let name = super::formula::quoted(&self.0);
+        Some(super::formula::call(
+            "with_field",
+            &[args[0].clone(), name, args[1].clone()],
+        ))
+    }
+
     fn name(&self) -> &str {
         "with_field"
     }

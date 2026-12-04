@@ -51,6 +51,10 @@ struct Real1 {
 }
 
 impl Function for Real1 {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(super::formula::call(self.name(), args))
+    }
+
     fn name(&self) -> &str {
         self.name
     }
@@ -76,6 +80,10 @@ struct Real2 {
 }
 
 impl Function for Real2 {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(super::formula::call(self.name(), args))
+    }
+
     fn name(&self) -> &str {
         self.name
     }
@@ -103,6 +111,10 @@ struct Whole {
 }
 
 impl Function for Whole {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(super::formula::call(self.name(), args))
+    }
+
     fn name(&self) -> &str {
         self.name
     }
@@ -147,6 +159,10 @@ struct Keeps {
 }
 
 impl Function for Keeps {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(super::formula::call(self.name(), args))
+    }
+
     fn name(&self) -> &str {
         self.name
     }
@@ -203,6 +219,10 @@ impl Function for Keeps {
 struct FloorDiv;
 
 impl Function for FloorDiv {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(super::formula::call(self.name(), args))
+    }
+
     fn name(&self) -> &str {
         "floor_div"
     }
@@ -254,6 +274,10 @@ struct Test {
 }
 
 impl Function for Test {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(super::formula::call(self.name(), args))
+    }
+
     fn name(&self) -> &str {
         self.name
     }

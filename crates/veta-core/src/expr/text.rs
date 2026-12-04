@@ -122,6 +122,10 @@ fn strings(array: &ArrayRef) -> Result<StringArray> {
 }
 
 impl Function for TextFn {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(super::formula::call(self.name(), args))
+    }
+
     fn name(&self) -> &str {
         self.name
     }
@@ -491,6 +495,13 @@ pub fn concat(
 struct Concat;
 
 impl Function for Concat {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        let (separator, values) = args.split_last()?;
+        let mut all = vec![separator.clone()];
+        all.extend(values.iter().cloned());
+        Some(super::formula::call("concat_with", &all))
+    }
+
     fn name(&self) -> &str {
         "concat"
     }
@@ -604,6 +615,15 @@ pub fn replace_pattern(x: impl Into<Expr>, pattern: &str, with: impl Into<Expr>)
 }
 
 impl Function for Pattern {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        let mut all = vec![args[0].clone(), super::formula::quoted(&self.pattern)];
+        all.extend(args[1..].iter().cloned());
+        if let Use::Extract(group) = self.used {
+            all.push(group.to_string());
+        }
+        Some(super::formula::call(self.name(), &all))
+    }
+
     fn name(&self) -> &str {
         match self.used {
             Use::Matches => "matches",
@@ -699,6 +719,14 @@ struct ToDate {
 }
 
 impl Function for ToDate {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        let format = super::formula::quoted(&self.format);
+        Some(super::formula::call(
+            self.name(),
+            &[args[0].clone(), format],
+        ))
+    }
+
     fn name(&self) -> &str {
         match self.to {
             DataType::Date32 => "to_date",

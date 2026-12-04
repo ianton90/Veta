@@ -23,6 +23,10 @@ use crate::error::{Result, invalid};
 struct IsNull;
 
 impl Function for IsNull {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(super::formula::call(self.name(), args))
+    }
+
     fn name(&self) -> &str {
         "is_null"
     }
@@ -45,6 +49,10 @@ impl Function for IsNull {
 struct FillNull;
 
 impl Function for FillNull {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(super::formula::call(self.name(), args))
+    }
+
     fn name(&self) -> &str {
         "fill_null"
     }
@@ -71,6 +79,10 @@ impl Function for FillNull {
 struct FillNan;
 
 impl Function for FillNan {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(super::formula::call(self.name(), args))
+    }
+
     fn name(&self) -> &str {
         "fill_nan"
     }
@@ -150,6 +162,10 @@ impl From<When> for Expr {
 struct Choose;
 
 impl Function for Choose {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(super::formula::call("ifs", args))
+    }
+
     fn name(&self) -> &str {
         "when"
     }
@@ -195,6 +211,11 @@ struct Cast {
 }
 
 impl Function for Cast {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        let to = super::formula::quoted(&type_name(&self.to));
+        Some(super::formula::call("cast", &[args[0].clone(), to]))
+    }
+
     fn name(&self) -> &str {
         "cast"
     }

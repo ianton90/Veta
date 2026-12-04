@@ -76,6 +76,7 @@ error_codes! {
     FormatOnlyDates => "a format only applies to dates and times",
     FormatOnlyText => "a format only applies when reading text",
     FormatUnknownCode => "unknown format code %{code}",
+    FormulaAt => "at character {at}: {cause}",
     FormulaBadDistribution => "{distribution} can't have these parameters: {cause}",
     FormulaBadPattern => "{pattern} is not a valid pattern: {cause}",
     FormulaBadTimezone => "{zone} is not a time zone",

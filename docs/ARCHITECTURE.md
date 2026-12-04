@@ -90,6 +90,9 @@ veta-core/src/
                          text.rs, date/ (calendar: wall clock and
                          instants; arith: + and - with durations),
                          list.rs, structs.rs (.field, structs::of),
+                         formula/ (text: syntax.rs reads it, lower.rs
+                         and functions.rs turn it into an Expr,
+                         print.rs writes one back),
                          tests/ (one file per module)
   model/                 Document (document/), Workbook, metadata, undo
                          history
@@ -512,8 +515,11 @@ the methods to include, their names and parameters are reviewed in #198.
   (`Function::whole_column`): before batches are evaluated, the step
   computes them over all of its input, in pieces on all cores, and keeps
   their results (one value, or one per row) for its input
-  (`Expr::prepare`); a lazy formula computes them once, on its first read. The GUI translates an Excel-like formula (syntax to be defined)
-  into an `Expr`; the core has no formula text for now.
+  (`Expr::prepare`); a lazy formula computes them once, on its first read.
+  Formula text (decision 95) is Excel's operators over the Rust function
+  names: `expr::parse("IF([score] >= 5, \"pass\", \"fail\")", &schema)`
+  gives an `Expr` that keeps its text, and `Expr::to_formula` writes any
+  expression back (recipes and the GUI's formula box hold this text).
 
 ```rust
 let df = veta_core::read_parquet("sales.parquet", false)?; // true: lazy

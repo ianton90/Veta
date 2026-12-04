@@ -108,6 +108,20 @@ enum Op {
 struct ListFn(Op);
 
 impl Function for ListFn {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        use super::formula::{call, quoted};
+        match self.0 {
+            Op::Sort(order) => {
+                let order = match order {
+                    Order::Asc => "asc",
+                    Order::Desc => "desc",
+                };
+                Some(call("sort", &[args[0].clone(), quoted(order)]))
+            }
+            _ => Some(call(self.name(), args)),
+        }
+    }
+
     fn name(&self) -> &str {
         match self.0 {
             Op::Len => "len",
@@ -343,6 +357,10 @@ pub fn concat(a: impl Into<Expr>, b: impl Into<Expr>) -> Expr {
 struct Concat;
 
 impl Function for Concat {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(super::formula::call("concat", args))
+    }
+
     fn name(&self) -> &str {
         "concat"
     }
@@ -393,6 +411,10 @@ pub fn of(values: impl IntoIterator<Item = impl Into<Expr>>) -> Expr {
 struct Of;
 
 impl Function for Of {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(super::formula::call("list", args))
+    }
+
     fn name(&self) -> &str {
         "of"
     }
@@ -447,6 +469,10 @@ struct Text {
 }
 
 impl Function for Text {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(super::formula::call(self.name(), args))
+    }
+
     fn name(&self) -> &str {
         match self.join {
             true => "join",

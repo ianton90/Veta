@@ -119,6 +119,19 @@ pub(in crate::expr) fn all_whole(function: &str, args: &[DataType]) -> Result<bo
 }
 
 impl Function for Across {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        use crate::expr::formula::{boolean, call};
+        if args.len() < 2 {
+            // One argument would read as the column's statistic.
+            return None;
+        }
+        let mut all = args.to_vec();
+        if let Of::Std(s) | Of::Var(s) | Of::Skew(s) | Of::Kurtosis(s) = self.of {
+            all.push(boolean(s));
+        }
+        Some(call(self.name(), &all))
+    }
+
     fn name(&self) -> &str {
         self.of.name()
     }

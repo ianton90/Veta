@@ -45,6 +45,7 @@
   "ERR_FORMAT_ONLY_DATES": "a format only applies to dates and times",
   "ERR_FORMAT_ONLY_TEXT": "a format only applies when reading text",
   "ERR_FORMAT_UNKNOWN_CODE": "unknown format code %{code}",
+  "ERR_FORMULA_AT": "at character {at}: {cause}",
   "ERR_FORMULA_BAD_DISTRIBUTION": "{distribution} can't have these parameters: {cause}",
   "ERR_FORMULA_BAD_PATTERN": "{pattern} is not a valid pattern: {cause}",
   "ERR_FORMULA_BAD_TIMEZONE": "{zone} is not a time zone",

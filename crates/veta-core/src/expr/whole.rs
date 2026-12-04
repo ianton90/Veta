@@ -54,12 +54,16 @@ impl Expr {
             Kind::Call(function, args) => {
                 function.whole_column() || args.iter().any(Expr::has_whole_column)
             }
+            Kind::Formula(_, expr) => expr.has_whole_column(),
             _ => false,
         }
     }
 
     /// Its whole-column operations, inner ones first, each once.
     fn whole_calls(&self, calls: &mut Vec<(Arc<dyn Function>, Vec<Expr>)>) {
+        if let Kind::Formula(_, expr) = &self.0 {
+            expr.whole_calls(calls);
+        }
         if let Kind::Call(function, args) = &self.0 {
             args.iter().for_each(|a| a.whole_calls(calls));
             if function.whole_column() && !calls.iter().any(|(f, _)| key(f) == key(function)) {

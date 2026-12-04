@@ -39,6 +39,17 @@ enum Cmp {
 struct Compare(Cmp);
 
 impl Function for Compare {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        let op = match self.0 {
+            Cmp::Equals => "=",
+            Cmp::Greater => ">",
+            Cmp::GreaterEq => ">=",
+            Cmp::Less => "<",
+            Cmp::LessEq => "<=",
+        };
+        Some(super::formula::infix(op, args))
+    }
+
     fn name(&self) -> &str {
         match self.0 {
             Cmp::Equals => "equals",
@@ -92,6 +103,10 @@ fn compare(op: Cmp, a: &ArrayRef, b: &ArrayRef) -> Result<BooleanArray> {
 struct Between;
 
 impl Function for Between {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(super::formula::call(self.name(), args))
+    }
+
     fn name(&self) -> &str {
         "between"
     }
@@ -131,6 +146,14 @@ struct IsIn {
 }
 
 impl Function for IsIn {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        let mut all = args.to_vec();
+        for i in 0..self.values.len() {
+            all.push(super::Expr(super::Kind::Value(self.values.slice(i, 1))).to_formula()?);
+        }
+        Some(super::formula::call("is_in", &all))
+    }
+
     fn name(&self) -> &str {
         "is_in"
     }
@@ -180,6 +203,15 @@ enum Op {
 struct Logic(Op);
 
 impl Function for Logic {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        match self.0 {
+            Op::And => Some(super::formula::infix("AND", args)),
+            Op::Or => Some(super::formula::infix("OR", args)),
+            Op::Not => Some(format!("(NOT {})", args[0])),
+            Op::Xor => None,
+        }
+    }
+
     fn name(&self) -> &str {
         match self.0 {
             Op::And => "&",
@@ -239,6 +271,14 @@ struct Fold {
 }
 
 impl Function for Fold {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        let name = match self.all {
+            true => "and",
+            false => "or",
+        };
+        Some(super::formula::call(name, args))
+    }
+
     fn name(&self) -> &str {
         match self.all {
             true => "all",
@@ -317,7 +357,11 @@ impl Expr {
 
     /// True where it is one of `values`: `col("country").is_in(["ES", "PT"])`.
     pub fn is_in<V: IntoValue>(self, values: impl IntoIterator<Item = V>) -> Expr {
-        let values: Vec<ArrayRef> = values.into_iter().map(IntoValue::into_value).collect();
+        self.one_of_values(values.into_iter().map(IntoValue::into_value).collect())
+    }
+
+    /// [`Self::is_in`] with values of one row each.
+    pub(crate) fn one_of_values(self, values: Vec<ArrayRef>) -> Expr {
         let values = match values.first() {
             None => new_null_array(&DataType::Null, 0),
             Some(_) => {

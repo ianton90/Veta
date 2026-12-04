@@ -33,6 +33,10 @@ enum Op {
 struct Arith(Op);
 
 impl Function for Arith {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(super::formula::infix(self.name(), args))
+    }
+
     fn name(&self) -> &str {
         match self.0 {
             Op::Add => "+",
@@ -144,6 +148,10 @@ fn floor_rem_whole(a: i64, b: i64) -> Option<i64> {
 struct Neg;
 
 impl Function for Neg {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(format!("(-{})", args[0]))
+    }
+
     fn name(&self) -> &str {
         "-"
     }

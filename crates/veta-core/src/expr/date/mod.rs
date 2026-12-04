@@ -88,6 +88,19 @@ fn check_whole(function: &str, t: &DataType) -> Result<()> {
     }
 }
 
+fn unit_text(unit: Unit) -> String {
+    super::formula::quoted(match unit {
+        Unit::Year => "year",
+        Unit::Quarter => "quarter",
+        Unit::Month => "month",
+        Unit::Week => "week",
+        Unit::Day => "day",
+        Unit::Hour => "hour",
+        Unit::Minute => "minute",
+        Unit::Second => "second",
+    })
+}
+
 // Parts.
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -152,6 +165,21 @@ fn iso_week(c: Civil) -> i64 {
 }
 
 impl Function for Part {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        let start = match self.0 {
+            P::Week(start) | P::Weekday(start) => start,
+            _ => return Some(super::formula::call(self.name(), args)),
+        };
+        let start = match start {
+            WeekStart::Monday => "\"monday\"",
+            WeekStart::Sunday => "\"sunday\"",
+        };
+        Some(super::formula::call(
+            self.name(),
+            &[args[0].clone(), start.into()],
+        ))
+    }
+
     fn name(&self) -> &str {
         match self.0 {
             P::Year => "year",
@@ -260,6 +288,14 @@ struct Make {
 }
 
 impl Function for Make {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        let name = match self.time {
+            true => "datetime",
+            false => "date",
+        };
+        Some(super::formula::call(name, args))
+    }
+
     fn name(&self) -> &str {
         match self.time {
             true => "datetime",
@@ -353,6 +389,10 @@ struct Now {
 }
 
 impl Function for Now {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(super::formula::call(self.name(), args))
+    }
+
     fn name(&self) -> &str {
         match self.date {
             true => "today",
@@ -399,6 +439,13 @@ pub fn now() -> Expr {
 struct Span(Unit);
 
 impl Function for Span {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        match self.0 {
+            Unit::Quarter => None,
+            _ => Some(super::formula::call(self.name(), args)),
+        }
+    }
+
     fn name(&self) -> &str {
         match self.0 {
             Unit::Year => "years",
@@ -506,6 +553,12 @@ pub fn seconds(n: impl Into<Expr>) -> Expr {
 struct Diff(Unit);
 
 impl Function for Diff {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        let mut all = args.to_vec();
+        all.push(unit_text(self.0));
+        Some(super::formula::call("diff", &all))
+    }
+
     fn name(&self) -> &str {
         "diff"
     }
@@ -616,6 +669,13 @@ fn next_wall(w: i64, unit: Unit) -> Option<i64> {
 }
 
 impl Function for Period {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(super::formula::call(
+            self.name(),
+            &[args[0].clone(), unit_text(self.unit)],
+        ))
+    }
+
     fn name(&self) -> &str {
         match self.end {
             true => "end_of",
@@ -736,6 +796,11 @@ fn write(c: Civil, format: &str, out: &mut String) {
 }
 
 impl Function for Format {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        let format = super::formula::quoted(&self.0);
+        Some(super::formula::call("format", &[args[0].clone(), format]))
+    }
+
     fn name(&self) -> &str {
         "format"
     }
@@ -778,6 +843,11 @@ struct Zone {
 }
 
 impl Function for Zone {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        let zone = super::formula::quoted(&self.zone);
+        Some(super::formula::call(self.name(), &[args[0].clone(), zone]))
+    }
+
     fn name(&self) -> &str {
         match self.set {
             true => "set_timezone",
