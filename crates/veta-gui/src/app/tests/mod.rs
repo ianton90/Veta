@@ -35,38 +35,42 @@ fn app() -> App {
 fn app_with(paths: &[&Path]) -> App {
     let mut app = app();
     for path in paths {
-        let doc = Document::open(path, OpenOptions::default()).unwrap();
+        let doc = Document::open(path).unwrap();
         let _ = app.update(Message::Opened(path.to_path_buf(), Ok(Loaded::new(doc))));
     }
     app
 }
 
-/// Runs the pending pass of document `id` here, as the worker would.
+/// Runs the background job started for document `id` here, as the worker
+/// would.
+fn finish_job(app: &mut App, id: DocumentId, target: Target) {
+    let c = app.computing.as_ref().expect("a job running");
+    assert_eq!((c.document, c.target), (id, target));
+    let job = ComputeJob {
+        frame: c.frame.clone(),
+        step: c.step,
+    };
+    let number = c.job;
+    let result = job.run(&mut |_| true);
+    let _ = app.update(Message::ComputeDone(id, number, result));
+}
+
+/// Runs the pending step of document `id` here.
 fn finish_compute(app: &mut App, id: DocumentId) {
-    let job = app.workbook.get(id).unwrap().compute_job().unwrap();
-    let key = job.key().to_vec();
-    let result = job.run(&mut |_| true).map(Slot::new);
-    let _ = app.update(Message::ComputeDone(id, Target::Document, key, result));
+    finish_job(app, id, Target::Document);
 }
 
 /// Runs the pending filter of document `id`'s tab here.
 fn finish_filter(app: &mut App, id: DocumentId) {
-    let tab = app.tabs.iter().find(|t| t.id == id).unwrap();
-    let job = tab.grid.filter_job().unwrap();
-    let key = job.key().to_vec();
-    let result = job.run(&mut |_| true).map(Slot::new);
-    let _ = app.update(Message::ComputeDone(id, Target::View, key, result));
+    finish_job(app, id, Target::View);
 }
 
 /// Runs the pending statistics pass here, as the worker would.
 fn finish_stats(app: &mut App) {
     let run = app.stats.running.as_ref().unwrap();
     let (id, revision) = (run.document, run.revision);
-    let job = app
-        .workbook
-        .get(id)
-        .unwrap()
-        .stats_job(run.columns.clone())
+    let frame = app.workbook.get(id).unwrap().reader();
+    let job = veta_core::stats::StatsJob::new(frame, run.columns.clone())
         .unwrap()
         .with_options(veta_core::stats::StatsOptions::ALL);
     let result = job.run(&mut |_| true);

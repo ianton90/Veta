@@ -97,15 +97,13 @@ impl App {
                 if let Some(id) = self.active
                     && let Some(doc) = self.workbook.get_mut(id)
                 {
-                    let result = if action == Action::Undo {
-                        Ok(controller::undo(doc))
+                    let changed = if action == Action::Undo {
+                        doc.undo()
                     } else {
-                        controller::redo(doc)
+                        doc.redo()
                     };
-                    match result {
-                        Ok(true) => self.refresh(id),
-                        Ok(false) => {}
-                        Err(e) => self.errors.push(error_text(&e)),
+                    if changed {
+                        self.refresh(id);
                     }
                 }
             }
@@ -123,7 +121,7 @@ impl App {
     /// document, without refreshing its grid.
     fn nested_command(&mut self, id: DocumentId, command: Command) -> Result<(), String> {
         let doc = self.workbook.get_mut(id).ok_or("closed")?;
-        controller::execute(doc, command).map_err(|e| error_text(&e))
+        doc.execute(command).map_err(|e| error_text(&e))
     }
 
     /// Expands the selected struct column, or explodes the selected list
@@ -133,11 +131,12 @@ impl App {
             self.errors.push(tr("ST_MSG_SELECT_COLUMN"));
             return;
         };
-        let command = if explode {
-            Command::AddStep(Step::ExplodeList { column })
-        } else {
-            Command::AddStep(Step::ExpandStruct { column, all_levels })
+        let step = match (explode, all_levels) {
+            (true, _) => Op::Explode { column },
+            (false, true) => Op::UnnestAll { column },
+            (false, false) => Op::Unnest { column },
         };
+        let command = Command::AddStep(step);
         self.execute(id, command);
     }
 
@@ -191,7 +190,7 @@ impl App {
         };
         self.execute(
             id,
-            Command::AddStep(Step::RemoveField {
+            Command::AddStep(Op::RemoveField {
                 path: item.parent(),
                 column: item.column,
                 name,

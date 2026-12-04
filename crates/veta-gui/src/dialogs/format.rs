@@ -48,11 +48,12 @@ impl FormatDialog {
 }
 
 impl StepDialog for FormatDialog {
-    fn update(&mut self, message: StepMessage) -> Option<Step> {
+    fn update(&mut self, message: StepMessage) -> Option<Vec<Op>> {
         let StepMessage::Format(message) = message else {
             return None;
         };
-        FormatDialog::update(self, message).map(|(columns, op)| Step::FormatText { columns, op })
+        FormatDialog::update(self, message)
+            .map(|(columns, op)| vec![Op::FormatText { columns, op }])
     }
 
     fn cancels(&self, message: &StepMessage) -> bool {

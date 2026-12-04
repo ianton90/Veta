@@ -19,7 +19,7 @@ use arrow::datatypes::DataType;
 use arrow::row::{RowConverter, SortField};
 
 use super::prune::{self, Bound, Cond, Order};
-use super::types::{booleans, cant_compare, common, is_bool, is_number, needs_bool, to};
+use super::types::{booleans, cant_compare, common, compared, is_bool, is_number, needs_bool, to};
 use super::{Eval, Expr, Function};
 use crate::display::type_name;
 use crate::error::{Result, invalid};
@@ -61,7 +61,7 @@ impl Function for Compare {
     }
 
     fn data_type(&self, args: &[DataType]) -> Result<DataType> {
-        common(&args[0], &args[1]).ok_or_else(|| cant_compare(&args[0], &args[1]))?;
+        compared(&args[0], &args[1]).ok_or_else(|| cant_compare(&args[0], &args[1]))?;
         Ok(DataType::Boolean)
     }
 
@@ -83,7 +83,7 @@ impl Function for Compare {
 
 /// `a` compared with `b`, as their common type.
 fn compare(op: Cmp, a: &ArrayRef, b: &ArrayRef) -> Result<BooleanArray> {
-    let t = common(a.data_type(), b.data_type())
+    let t = compared(a.data_type(), b.data_type())
         .ok_or_else(|| cant_compare(a.data_type(), b.data_type()))?;
     if t == DataType::Null {
         return Ok(BooleanArray::new_null(a.len()));
@@ -113,7 +113,7 @@ impl Function for Between {
 
     fn data_type(&self, args: &[DataType]) -> Result<DataType> {
         for bound in &args[1..] {
-            common(&args[0], bound).ok_or_else(|| cant_compare(&args[0], bound))?;
+            compared(&args[0], bound).ok_or_else(|| cant_compare(&args[0], bound))?;
         }
         Ok(DataType::Boolean)
     }

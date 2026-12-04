@@ -1,6 +1,11 @@
 //! The temporary filter view, filter steps and sorting.
 
 use super::*;
+use crate::document::{Condition, Filter, FilterOp};
+use veta_core::Order;
+
+/// Sort columns and their orders.
+type SortKeys = Vec<(String, Order)>;
 
 impl App {
     /// Filter and sort messages.
@@ -40,11 +45,11 @@ impl App {
     }
 
     /// Opens the filter dialog on the selected column (or the filter
-    /// shown), or on the filter step at `index`.
+    /// shown), or on the filter step at `index` (given its condition).
     pub(crate) fn open_filter_dialog(
         &mut self,
         id: DocumentId,
-        step: Option<(usize, Filter)>,
+        step: Option<(usize, String)>,
     ) -> Task<Message> {
         let Some(doc) = self.workbook.get(id) else {
             return Task::none();
@@ -52,21 +57,28 @@ impl App {
         let Some(schema) = level_schema(doc, step.as_ref().map(|(i, _)| *i)) else {
             return Task::none();
         };
-        let columns = column_names(&schema);
         let (replace, filter) = match step {
-            Some((i, filter)) => (Some(i), Some(filter)),
+            Some((i, condition)) => match Filter::from_formula(&condition, &schema) {
+                Some(filter) => (Some(i), Some(filter)),
+                // Written by hand (in a recipe): edited as a formula.
+                None => {
+                    self.errors.push(tr("ST_MSG_FILTER_NOT_EDITABLE"));
+                    return Task::none();
+                }
+            },
             None => (None, self.tab(id).and_then(|t| t.grid.filter().cloned())),
         };
+        let nested = nested_columns(&schema);
         let dialog = match filter {
-            Some(filter) => FilterDialog::edit(columns, &filter),
+            Some(filter) => FilterDialog::edit(schema, &filter),
             None => {
                 let selected = self
                     .selected_columns(id)
-                    .and_then(|c| columns.get(c.start).cloned());
-                FilterDialog::new(columns, selected)
+                    .and_then(|c| schema.fields().get(c.start).map(|f| f.name().clone()));
+                FilterDialog::new(schema, selected)
             }
         }
-        .with_nested(nested_columns(&schema));
+        .with_nested(nested);
         self.open_step_dialog(id, dialog, replace);
         iced::widget::operation::focus(dialogs::FILTER_VALUE_ID)
     }
@@ -76,17 +88,17 @@ impl App {
     pub(crate) fn open_sort_dialog(
         &mut self,
         id: DocumentId,
-        step: Option<(usize, Sort)>,
+        step: Option<(usize, SortKeys, bool)>,
     ) -> Task<Message> {
         let Some(doc) = self.workbook.get(id) else {
             return Task::none();
         };
-        let Some(schema) = level_schema(doc, step.as_ref().map(|(i, _)| *i)) else {
+        let Some(schema) = level_schema(doc, step.as_ref().map(|(i, ..)| *i)) else {
             return Task::none();
         };
         let columns = column_names(&schema);
-        let (replace, sort) = match step {
-            Some((i, sort)) => (Some(i), sort),
+        let (replace, keys, nulls_first) = match step {
+            Some((i, keys, nulls_first)) => (Some(i), keys, nulls_first),
             None => {
                 let column = self
                     .selected_column_names(id)
@@ -94,32 +106,59 @@ impl App {
                     .next()
                     .or_else(|| columns.first().cloned())
                     .unwrap_or_default();
-                let key = SortKey {
-                    column,
-                    descending: false,
-                    nulls_first: false,
-                };
-                (None, Sort { keys: vec![key] })
+                (None, vec![(column, Order::Asc)], false)
             }
         };
-        self.open_step_dialog(id, SortDialog::new(columns, &sort), replace);
+        self.open_step_dialog(id, SortDialog::new(columns, keys, nulls_first), replace);
         Task::none()
     }
 
-    /// Filters the rows shown (not a step). The filter is computed in the
-    /// background; the table is read-only until it is cleared or applied.
-    pub(crate) fn set_view_filter(&mut self, id: DocumentId, filter: Filter) -> Result<(), String> {
+    /// Filters the rows shown (not a step) by `condition`. The filter is
+    /// computed in the background; the table is read-only until it is
+    /// cleared or applied. A condition the filter dialog can't show is
+    /// added as a step instead.
+    pub(crate) fn set_view_filter(
+        &mut self,
+        id: DocumentId,
+        condition: &str,
+    ) -> Result<(), String> {
         let Some(doc) = self.workbook.get(id) else {
             return Ok(());
         };
-        if doc.status() != &Status::Ready {
+        if !doc.status().is_ready() {
             return Err(tr("ST_MSG_WAIT_STEPS"));
         }
-        let view = doc
-            .filter_view(filter.clone())
+        let Some(filter) = Filter::from_formula(condition, &doc.schema()) else {
+            let step = Op::Filter {
+                condition: condition.to_owned(),
+            };
+            return match self
+                .workbook
+                .get_mut(id)
+                .map(|d| d.execute(Command::AddStep(step)))
+            {
+                Some(Err(e)) => Err(error_text(&e)),
+                _ => {
+                    self.refresh(id);
+                    Ok(())
+                }
+            };
+        };
+        self.show_filter(id, filter)
+    }
+
+    /// Shows the rows `filter` keeps.
+    fn show_filter(&mut self, id: DocumentId, filter: Filter) -> Result<(), String> {
+        let Some(doc) = self.workbook.get(id) else {
+            return Ok(());
+        };
+        let condition = filter.formula(&doc.schema());
+        let frame = doc
+            .output()
+            .and_then(|output| Op::Filter { condition }.apply(&output))
             .map_err(|e| error_text(&e))?;
         self.commit_edit_or_drop();
-        self.grid_do(id, |grid, doc| grid.set_filter(Some((filter, view)), doc));
+        self.grid_do(id, |grid, doc| grid.set_filter(Some((filter, frame)), doc));
         Ok(())
     }
 
@@ -133,14 +172,16 @@ impl App {
         let Some(filter) = self.tab(id).and_then(|t| t.grid.filter().cloned()) else {
             return;
         };
+        let Some(schema) = self.workbook.get(id).map(Document::schema) else {
+            return;
+        };
         self.clear_filter(id);
-        self.execute(
-            id,
-            Command::AddStep(Step::Filter(Filter {
-                exclude: remove,
-                ..filter
-            })),
-        );
+        let filter = Filter {
+            exclude: remove,
+            ..filter
+        };
+        let condition = filter.formula(&schema);
+        self.execute(id, Command::AddStep(Op::Filter { condition }));
     }
 
     /// Sorts by the selected column.
@@ -153,14 +194,12 @@ impl App {
             self.errors.push(tr("ST_MSG_SELECT_COLUMN_SORT"));
             return;
         };
-        let sort = Sort {
-            keys: vec![SortKey {
-                column,
-                descending,
-                nulls_first: false,
-            }],
+        let order = if descending { Order::Desc } else { Order::Asc };
+        let sort = Op::Sort {
+            keys: vec![(column, order)],
+            nulls_first: false,
         };
-        self.execute(id, Command::AddStep(Step::Sort(sort)));
+        self.execute(id, Command::AddStep(sort));
     }
 
     /// Keeps (or removes) the rows whose value in the selected cell's
@@ -196,7 +235,7 @@ impl App {
                 exclude: false,
             },
         };
-        if let Err(e) = self.set_view_filter(id, filter) {
+        if let Err(e) = self.show_filter(id, filter) {
             self.errors.push(e);
         }
     }

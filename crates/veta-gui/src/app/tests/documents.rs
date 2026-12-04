@@ -2,6 +2,18 @@
 
 use super::*;
 
+/// Imports a CSV file as the app's worker does.
+fn import_csv(
+    path: &Path,
+    options: veta_core::CsvOptions,
+) -> veta_core::Result<(Document, ImportReport)> {
+    crate::app::documents::import(path, &mut |_| true, |p| {
+        veta_core::DataFrame::new()
+            .with_progress(p)
+            .read_csv(path, options)
+    })
+}
+
 #[test]
 fn opening_adds_and_focuses_tabs() {
     let dir = TempDir::new();
@@ -86,7 +98,7 @@ fn save_in_place_and_save_as() {
     // What the worker thread does, run inline.
     let run = |app: &App, target: Option<PathBuf>| {
         let job = app.workbook.get(id).unwrap().save_job(target).unwrap();
-        Message::Saved(id, job.run().map(Slot::new))
+        Message::Saved(id, job.run(&mut |_| true).map(Slot::new))
     };
     app.saving = Some(id);
     let _ = app.update(Message::Action(Action::Undo)); // ignored while saving
@@ -162,14 +174,9 @@ fn save_then_close() {
     assert_eq!(app.saving, Some(id));
     // What the worker thread does.
     let job = app.workbook.get(id).unwrap().save_job(None).unwrap();
-    let _ = app.update(Message::Saved(id, job.run().map(Slot::new)));
+    let _ = app.update(Message::Saved(id, job.run(&mut |_| true).map(Slot::new)));
     assert!(app.tabs.is_empty(), "closed after saving");
-    assert_eq!(
-        Document::open(&a, OpenOptions::default())
-            .unwrap()
-            .num_rows(),
-        999
-    );
+    assert_eq!(Document::open(&a).unwrap().num_rows(), 999);
 }
 
 #[test]
@@ -226,15 +233,15 @@ fn import_csv_and_json_then_save_as_parquet() {
     // The worker's result:
     let mut options = options;
     options.types = Some(vec![DataType::Utf8, DataType::Float64]);
-    let doc = veta_core::convert::import_csv(&csv, &options, 1 << 30, &mut |_| true).unwrap();
+    let doc = import_csv(&csv, options).unwrap();
     let _ = app.update(Message::Imported(csv.clone(), Ok(Slot::new(doc))));
     let id = app.tabs[0].id;
     let doc = app.workbook.get(id).unwrap();
-    assert_eq!(doc.title(), "eu.csv");
+    assert_eq!(doc.title_or(""), "eu.csv");
     assert!(doc.is_modified());
     assert_eq!(app.tabs[0].grid.value(1, 1), Some(Some("2.25")));
     assert_eq!(
-        files::suggested_name(&doc.title(), FileKind::Parquet),
+        files::suggested_name(&doc.title_or(""), FileKind::Parquet),
         "eu.parquet"
     );
 
@@ -279,9 +286,8 @@ fn import_reports_values_that_did_not_fit() {
         panic!("import dialog");
     };
     let options = dialog.options();
-    assert_eq!(options.on_error, veta_core::steps::OnError::ErrorColumn);
-    let result =
-        veta_core::convert::import_csv(&csv, &options, 1 << 30, &mut |_| true).map(Slot::new);
+    assert_eq!(options.on_error, veta_core::OnError::ErrorColumn);
+    let result = import_csv(&csv, options).map(Slot::new);
     let _ = app.update(Message::Imported(csv, result));
     assert_eq!(app.tabs.len(), 1);
     assert!(app.errors[0].contains("n (1)"), "{:?}", app.errors);
@@ -377,7 +383,7 @@ fn new_file_takes_columns_and_rows() {
     let mut app = app();
     let _ = app.update(Message::Action(Action::New));
     let _ = app.update(Message::Action(Action::New));
-    let titles: Vec<String> = app.workbook.iter().map(|(_, d)| d.title()).collect();
+    let titles: Vec<String> = app.workbook.iter().map(|(_, d)| d.title_or("")).collect();
     assert_eq!(titles, ["Untitled", "Untitled 2"]);
     let id = app.active.unwrap();
     assert!(!app.workbook.get(id).unwrap().is_modified());

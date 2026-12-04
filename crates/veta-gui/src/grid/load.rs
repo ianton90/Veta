@@ -7,19 +7,15 @@ use super::*;
 #[derive(Debug, Clone)]
 pub struct RowRead {
     pub id: u64,
-    pub(super) pipeline: Pipeline,
-    /// Steps to read after; `None` for all (a filter view).
-    pub(super) level: Option<usize>,
+    /// The frame shown (after the steps shown, or filtered).
+    pub(super) frame: DataFrame,
     pub(super) range: Range<usize>,
 }
 
 impl RowRead {
     /// Reads the rows; slow for paged documents, so run it on a thread.
     pub fn run(&self) -> veta_core::Result<RecordBatch> {
-        match self.level {
-            Some(level) => self.pipeline.read_at(level, self.range.clone()),
-            None => self.pipeline.read(self.range.clone()),
-        }
+        self.frame.rows(self.range.clone())
     }
 }
 
@@ -27,12 +23,12 @@ impl RowRead {
 #[derive(Debug, Clone)]
 pub(super) struct FilterView {
     pub(super) filter: Filter,
-    pub(super) pipeline: Pipeline,
+    pub(super) frame: DataFrame,
 }
 
 impl FilterView {
     fn ready(&self) -> bool {
-        self.pipeline.status() == &Status::Ready
+        self.frame.pending_step().is_none() && self.frame.broken_step().is_none()
     }
 }
 
@@ -60,49 +56,49 @@ impl GridView {
     }
 
     /// Shows the document filtered by `view` (a filter and the document's
-    /// pipeline with it applied), or unfiltered.
-    pub fn set_filter(&mut self, view: Option<(Filter, Pipeline)>, document: &Document) {
+    /// output with it applied), or unfiltered.
+    pub fn set_filter(&mut self, view: Option<(Filter, DataFrame)>, document: &Document) {
         self.at = None;
-        self.filter = view.map(|(filter, pipeline)| FilterView { filter, pipeline });
+        self.filter = view.map(|(filter, frame)| FilterView { filter, frame });
         self.close_all();
         self.refresh(document);
     }
 
-    /// The filter's pass, while it still needs computing.
+    /// The filter's computation, while it still needs running.
     pub fn filter_job(&self) -> Option<ComputeJob> {
-        self.filter.as_ref()?.pipeline.compute_job()
+        let view = self.filter.as_ref()?;
+        view.frame.pending_step().map(|step| ComputeJob {
+            frame: view.frame.clone(),
+            step,
+        })
     }
 
-    pub fn filter_key(&self) -> Option<Vec<u64>> {
-        self.filter.as_ref()?.pipeline.compute_key()
+    /// Whether `frame` is the filtered frame shown.
+    pub fn filter_wants(&self, frame: &DataFrame) -> bool {
+        self.filter.as_ref().is_some_and(|f| f.frame.is_same(frame))
     }
 
-    /// Stores the filter's computed pass; returns whether it applied.
-    pub fn install_filter(&mut self, computed: Computed, document: &Document) -> bool {
-        let Some(view) = &mut self.filter else {
-            return false;
-        };
-        if !view.pipeline.install(computed) {
-            return false;
-        }
+    /// Why the filter failed, if it did.
+    pub fn filter_failure(&self) -> Option<veta_core::Error> {
+        self.filter.as_ref()?.frame.broken_step().map(|(_, e)| e)
+    }
+
+    /// Shows the filtered rows, once computed.
+    pub fn filter_computed(&mut self, document: &Document) {
         self.close_all();
         self.refresh(document);
-        true
     }
 
     /// Rows shown and rows in the document, while a filter is on and
     /// computed.
     pub fn filter_counts(&self, document: &Document) -> Option<(usize, usize)> {
-        let view = self.filter.as_ref().filter(|f| f.ready())?;
-        Some((view.pipeline.num_rows(), document.num_rows()))
+        let view = self.view()?;
+        Some((view.num_rows().unwrap_or(0), document.num_rows()))
     }
 
     /// The computed filter view, if any.
-    pub(super) fn view(&self) -> Option<&Pipeline> {
-        self.filter
-            .as_ref()
-            .filter(|f| f.ready())
-            .map(|f| &f.pipeline)
+    pub(super) fn view(&self) -> Option<&DataFrame> {
+        self.filter.as_ref().filter(|f| f.ready()).map(|f| &f.frame)
     }
 
     /// The step count whose output is shown.
@@ -138,7 +134,7 @@ impl GridView {
             }
         }
         let num_rows = match self.view() {
-            Some(view) => view.num_rows(),
+            Some(view) => view.num_rows().unwrap_or(0),
             None => document.num_rows_at(level).unwrap_or(0),
         };
         // Row numbers mean other rows now.
@@ -199,14 +195,13 @@ impl GridView {
                 return;
             }
             self.next_read += 1;
-            let (pipeline, level) = match self.view() {
-                Some(view) => (view.clone(), None),
-                None => (document.reader(), Some(self.level(document))),
+            let frame = match self.view() {
+                Some(view) => view.clone(),
+                None => document.frame_at(self.level(document)),
             };
             self.wanted = Some(RowRead {
                 id: self.next_read,
-                pipeline,
-                level,
+                frame,
                 range: start..end,
             });
             self.reading = Some((self.next_read, start..end));
@@ -216,7 +211,7 @@ impl GridView {
         self.reading = None;
         self.wanted = None;
         let batch = match self.view() {
-            Some(view) => view.read(start..end),
+            Some(view) => view.rows(start..end),
             None => document.read_at(self.level(document), start..end),
         };
         self.install(start, batch);

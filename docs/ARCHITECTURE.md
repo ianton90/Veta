@@ -148,6 +148,14 @@ veta-gui/src/
                          one file per area: its message handlers, then its
                          ribbon actions, then its helpers
     tests/               App tests by area
+  document/              open documents over the core's DataFrame
+    mod.rs               Document: a lazy frame with history, its shown
+                         steps, status, reading, saving
+    commands.rs          Command: every change the GUI makes to a document
+    filter.rs            the filter dialog's conditions as formula text
+                         and back
+    jobs.rs              steps run in the background, saving, progress
+    workbook.rs          open documents and their ids
   grid/                  the virtualized table
     mod.rs               GridView: per-tab state, selection, events
     geometry.rs          columns on screen, row lines, hit testing
@@ -195,27 +203,25 @@ How a click becomes a change on screen, e.g. Rows → Remove Rows → OK:
    (`app/mod.rs`).
 2. **Update.** `App::handle` dispatches by area to `rows_message`
    (`app/rows.rs`), which asks the dialog for its command:
-   `Command::AddStep(Step::DeleteRows { rows })`.
-3. **Command.** The handler passes it to `veta_core::controller::execute`
-   (most handlers do so through `App::execute`, which also refreshes the
-   grid and reports errors).
-4. **Controller.** `plan()` hands it to `controller/steps.rs`, which
-   returns a `Change` (here, push the step, its row ranges sorted and
-   merged).
-   `execute` applies the change to the `Document` and records it in the
-   undo history.
-5. **Pipeline.** The document's `Pipeline` now has one more step. Nothing is
-   computed yet; steps that need a full pass (filter, sort, fill) leave it
-   `Computing` and the app runs them on a worker thread.
-6. **View.** `App::refresh` tells the tab's `GridView` the data changed;
-   the grid reads only the rows on screen (`grid/load.rs`), through the
-   pipeline, and `App::view` (`app/view.rs`) draws the window.
+   `Command::AddStep(Op::DropRows { rows })`.
+3. **Command.** The handler runs it on the GUI's `Document`
+   (`document/commands.rs`; most handlers through `App::execute`, which
+   also refreshes the grid and reports errors). The document adds the step
+   to its lazy `DataFrame` (with history, so it can be undone); on error it
+   is left as it was.
+4. **Computing.** Nothing is read yet. Steps that need their whole input
+   (filter, sort, fill down) are pending: `Document::status` says
+   `Computing`, and the app runs them on a worker thread
+   (`document/jobs.rs`); what they compute is kept by the frame's steps.
+5. **View.** `App::refresh` tells the tab's `GridView` the data changed;
+   the grid reads only the rows on screen (`grid/load.rs`), after the steps
+   that have run, and `App::view` (`app/view.rs`) draws the window.
 
 Step dialogs (add or rename a column, filter, sort, cast, …) take the same
 path through one `Message::Step` handler (`app/steps.rs`) and
-`App::add_or_replace`. When a full pass finishes, the app calls
-`controller::settle`, which drops a new cast's failed error-column check
-(keeping the column) and says so.
+`App::add_or_replace`; a dialog gives one or more `Op`s (combining columns
+is a formula, a removal and a move). Cancelling a running step undoes the
+change that added it.
 
 ## MVC mapping
 

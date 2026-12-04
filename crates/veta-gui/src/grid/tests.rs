@@ -1,13 +1,12 @@
 //! Tests for the grid view state: windows, scrolling and navigation.
 
 use super::*;
-use veta_core::OpenOptions;
 use veta_testkit::{TempDir, fixtures};
 
 fn open_large(dir: &TempDir, rows: usize) -> Document {
     let path = dir.join("large.parquet");
     fixtures::large(&path, rows, 50_000);
-    Document::open(&path, OpenOptions::paged()).unwrap()
+    Document::open_lazy(&path).unwrap()
 }
 
 fn resized(view: &mut GridView, doc: &Document, rows: usize) {
@@ -42,7 +41,7 @@ fn list_cells_open_into_item_lines() {
     let dir = TempDir::new();
     let path = dir.join("n.parquet");
     fixtures::nested(&path);
-    let doc = Document::open(&path, OpenOptions::default()).unwrap();
+    let doc = Document::open(&path).unwrap();
     let mut view = GridView::new(&doc, 13.0);
     resized(&mut view, &doc, 4);
     assert_eq!(view.value(0, 2), Some(Some("[2 items]")));

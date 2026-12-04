@@ -15,7 +15,7 @@ use arrow::row::{RowConverter, SortField};
 use super::accumulator::as_numbers;
 use super::distinct::{Identity, for_each_hash};
 use crate::error::{Result, invalid};
-use crate::steps::Pipeline;
+use crate::frame::DataFrame;
 
 /// What a full pass over one column found.
 #[derive(Debug, Default)]
@@ -70,14 +70,12 @@ pub(super) fn count_parts(mut parts: Vec<Vec<u64>>) -> u64 {
     total.into_inner()
 }
 
-/// Reads column `column` of `pipeline`'s output (`rows` rows, after
-/// `level` steps) in pieces on all cores. Values are hashed when `hashed`
+/// Reads column `column` of `frame` in pieces on all cores. Values are hashed when `hashed`
 /// gives their type (`None`: not hashed); `top` most frequent values are
 /// kept (0: none); `numbers` keeps the values for quartiles.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn full_column(
-    pipeline: &Pipeline,
-    level: usize,
+    frame: &DataFrame,
     rows: Range<usize>,
     column: &str,
     hashed: Option<DataType>,
@@ -92,42 +90,38 @@ pub(super) fn full_column(
         None => None,
     };
     let hashing = converter.is_some();
-    let pieces = pipeline.read_parallel(
-        level,
-        rows,
-        Some(vec![name.clone()]),
-        move |batches, first| {
-            let mut seen = match top > 0 {
-                true => Seen::Counts(Counts::default()),
-                false => Seen::Hashes(HashSet::default()),
-            };
-            let mut values = Vec::new();
-            let mut row = first as u64;
-            for batch in &batches {
-                let array = batch
-                    .column_by_name(&name)
-                    .ok_or_else(|| invalid!(StatsFailed))?;
-                if let Some(converter) = &converter {
-                    for_each_hash(array, row, converter, |hash, n, at| match &mut seen {
-                        Seen::Hashes(set) => {
-                            set.insert(hash);
-                        }
-                        Seen::Counts(counts) => {
-                            let entry = counts.entry(hash).or_insert((0, at));
-                            entry.0 += n;
-                            entry.1 = entry.1.min(at);
-                        }
-                    })?;
-                }
-                if numbers && let Some(floats) = as_numbers(array)? {
-                    let floats = floats.as_primitive::<Float64Type>();
-                    values.extend(floats.iter().flatten().filter(|x| x.is_finite()));
-                }
-                row += array.len() as u64;
+    let columns = [column.to_owned()];
+    let pieces = frame.read_columns_parallel(&columns, move |batches, first| {
+        let mut seen = match top > 0 {
+            true => Seen::Counts(Counts::default()),
+            false => Seen::Hashes(HashSet::default()),
+        };
+        let mut values = Vec::new();
+        let mut row = first as u64;
+        for batch in &batches {
+            let array = batch
+                .column_by_name(&name)
+                .ok_or_else(|| invalid!(StatsFailed))?;
+            if let Some(converter) = &converter {
+                for_each_hash(array, row, converter, |hash, n, at| match &mut seen {
+                    Seen::Hashes(set) => {
+                        set.insert(hash);
+                    }
+                    Seen::Counts(counts) => {
+                        let entry = counts.entry(hash).or_insert((0, at));
+                        entry.0 += n;
+                        entry.1 = entry.1.min(at);
+                    }
+                })?;
             }
-            Ok((seen, values, row as usize - first))
-        },
-    );
+            if numbers && let Some(floats) = as_numbers(array)? {
+                let floats = floats.as_primitive::<Float64Type>();
+                values.extend(floats.iter().flatten().filter(|x| x.is_finite()));
+            }
+            row += array.len() as u64;
+        }
+        Ok((seen, values, row as usize - first))
+    });
     let mut parts = vec![Vec::new(); PARTS];
     let mut counts = Counts::default();
     let mut values = Vec::new();

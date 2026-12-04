@@ -2,6 +2,7 @@
 
 use super::*;
 use iced::widget::column;
+use std::ops::Range;
 
 /// Where rows are inserted, deleted or kept.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -25,7 +26,86 @@ impl std::fmt::Display for RowPlace {
     }
 }
 
-pub use veta_core::rows::RowAction;
+/// What to do with the rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowAction {
+    Insert,
+    Delete,
+    Keep,
+}
+
+/// Where rows go, or which rows are meant (from row 0).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Place {
+    Top,
+    Bottom,
+    At(usize),
+}
+
+/// The `count` existing rows at `place` in a table of `num_rows` rows.
+fn row_range(place: Place, count: usize, num_rows: usize) -> veta_core::Result<Range<usize>> {
+    use crate::document::invalid;
+    use veta_core::error::ErrorCode;
+    let start = match place {
+        Place::Top => 0,
+        Place::Bottom => num_rows.saturating_sub(count),
+        Place::At(at) if at < num_rows => at,
+        Place::At(at) => {
+            return Err(invalid(
+                ErrorCode::RowPastEnd,
+                vec![
+                    ("row", (at + 1).to_string()),
+                    ("rows", num_rows.to_string()),
+                ],
+            ));
+        }
+    };
+    if start + count > num_rows {
+        return Err(invalid(
+            ErrorCode::RowsFromThere,
+            vec![("rows", (num_rows - start).to_string())],
+        ));
+    }
+    Ok(start..start + count)
+}
+
+/// The step that inserts `count` (above 0) empty rows at `place` (before
+/// the row; the row count appends), or deletes or keeps only the `count`
+/// rows there.
+fn rows_step(
+    action: RowAction,
+    place: Place,
+    count: usize,
+    num_rows: usize,
+) -> veta_core::Result<Op> {
+    use crate::document::invalid;
+    use veta_core::error::ErrorCode;
+    Ok(match action {
+        RowAction::Insert => {
+            let at = match place {
+                Place::Top => 0,
+                Place::Bottom => num_rows,
+                Place::At(at) if at <= num_rows => at,
+                Place::At(at) => {
+                    return Err(invalid(
+                        ErrorCode::RowPastEndUse,
+                        vec![
+                            ("row", (at + 1).to_string()),
+                            ("end", (num_rows + 1).to_string()),
+                        ],
+                    ));
+                }
+            };
+            Op::InsertRows { at, count }
+        }
+        RowAction::Delete => Op::DropRows {
+            rows: veta_core::Rows::Range(row_range(place, count, num_rows)?),
+        },
+        RowAction::Keep => Op::KeepRows {
+            rows: veta_core::Rows::Range(row_range(place, count, num_rows)?),
+        },
+    })
+}
 
 /// Insert, delete (remove) or keep a number of rows at the top, the bottom
 /// or a row.
@@ -81,7 +161,6 @@ impl RowsDialog {
 
     /// The command for the dialog's input, checked.
     fn command(&self) -> Result<Command, String> {
-        use veta_core::rows::{RowPlace as Place, rows_command};
         let count: usize = self
             .count
             .trim()
@@ -103,7 +182,8 @@ impl RowsDialog {
                 Place::At(at - 1)
             }
         };
-        rows_command(self.action, place, count, self.num_rows)
+        rows_step(self.action, place, count, self.num_rows)
+            .map(Command::AddStep)
             .map_err(|e| sentence(&error_text(&e)))
     }
 
@@ -188,4 +268,49 @@ fn sentence(message: &str) -> String {
         out.push('.');
     }
     out
+}
+
+#[cfg(test)]
+#[allow(clippy::single_range_in_vec_init)] // Row ranges.
+mod tests {
+    use super::*;
+    use veta_core::Rows;
+
+    #[test]
+    fn places_and_counts() {
+        use Place::*;
+        use RowAction::*;
+        let step = |a, p, n| rows_step(a, p, n, 10).ok();
+        assert_eq!(
+            step(Insert, Top, 3),
+            Some(Op::InsertRows { at: 0, count: 3 })
+        );
+        assert_eq!(
+            step(Insert, Bottom, 2),
+            Some(Op::InsertRows { at: 10, count: 2 })
+        );
+        assert_eq!(
+            step(Insert, At(10), 1),
+            Some(Op::InsertRows { at: 10, count: 1 })
+        );
+        assert_eq!(step(Insert, At(11), 1), None);
+        let drop = |r: Range<usize>| {
+            Some(Op::DropRows {
+                rows: Rows::Range(r),
+            })
+        };
+        assert_eq!(step(Delete, Top, 3), drop(0..3));
+        assert_eq!(step(Delete, Bottom, 3), drop(7..10));
+        assert_eq!(step(Delete, At(4), 2), drop(4..6));
+        assert_eq!(step(Delete, At(9), 2), None);
+        assert_eq!(step(Delete, Bottom, 11), None);
+        let keep = |r: Range<usize>| {
+            Some(Op::KeepRows {
+                rows: Rows::Range(r),
+            })
+        };
+        assert_eq!(step(Keep, Top, 3), keep(0..3));
+        assert_eq!(step(Keep, Bottom, 3), keep(7..10));
+        assert_eq!(step(Keep, At(4), 2), keep(4..6));
+    }
 }

@@ -109,12 +109,12 @@ impl CollectDialog {
 }
 
 impl StepDialog for CollectDialog {
-    fn update(&mut self, message: StepMessage) -> Option<Step> {
+    fn update(&mut self, message: StepMessage) -> Option<Vec<Op>> {
         let StepMessage::Collect(message) = message else {
             return None;
         };
         CollectDialog::update(self, message)
-            .map(|(keys, columns)| Step::CollectList { keys, columns })
+            .map(|(keys, columns)| vec![Op::Implode { keys, columns }])
     }
 
     fn cancels(&self, message: &StepMessage) -> bool {

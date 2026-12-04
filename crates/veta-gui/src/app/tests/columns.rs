@@ -1,6 +1,7 @@
 //! App tests: column commands and their dialogs.
 
 use super::*;
+use veta_core::TextOp;
 
 #[test]
 fn column_commands() {
@@ -117,7 +118,7 @@ fn column_commands() {
     assert!(app.dialog.is_none());
     assert_eq!(names(&app), ["name"]);
 
-    while app.workbook.get(id).unwrap().history().can_undo() {
+    while app.workbook.get(id).unwrap().can_undo() {
         let _ = app.update(Message::Action(Action::Undo));
     }
     assert_eq!(names(&app), ["id", "name", "score", "flag"]);
@@ -169,10 +170,6 @@ fn combine_columns_into_a_struct() {
     let _ = app.update(Message::Step(StepMessage::Combine(CombineMessage::Apply)));
     assert!(app.dialog.is_none());
     assert_eq!(names(&app), ["rec", "path", "scores", "owner"]);
-
-    // The step reopens in its dialog.
-    let _ = app.update(Message::EditStep(2));
-    assert!(step_dialog::<CombineDialog>(&app).is_some());
 }
 
 #[test]
@@ -349,23 +346,17 @@ fn change_type_dialog_and_edit_step() {
         dialogs::CastTarget::Int64,
     ))));
     let _ = app.update(Message::Step(StepMessage::Cast(CastMessage::OnError(
-        veta_core::steps::OnError::ErrorColumn,
+        veta_core::OnError::ErrorColumn,
     ))));
     let _ = app.update(Message::Step(StepMessage::Cast(CastMessage::Apply)));
     assert!(app.dialog.is_none());
-    // The check finds errors, so it's dropped and the errors kept.
-    assert_eq!(app.workbook.get(id).unwrap().steps().len(), 2);
-    finish_compute(&mut app, id);
+    // Values that don't convert go to an error column next to it.
     assert_eq!(app.workbook.get(id).unwrap().steps().len(), 1);
     assert_eq!(schema(&app).field(1).data_type(), &DataType::Int64);
     assert_eq!(schema(&app).field(2).name(), "name errors");
-    assert!(
-        app.errors
-            .iter()
-            .any(|e| e.contains("kept in column name errors"))
-    );
+    let columns = schema(&app).fields().len();
 
-    // Without errors the error column is removed.
+    // Another column, then undone.
     let _ = app.update(Message::Grid(
         id,
         GridEvent::SelectColumns {
@@ -378,19 +369,18 @@ fn change_type_dialog_and_edit_step() {
         dialogs::CastTarget::Text,
     ))));
     let _ = app.update(Message::Step(StepMessage::Cast(CastMessage::OnError(
-        veta_core::steps::OnError::ErrorColumn,
+        veta_core::OnError::ErrorColumn,
     ))));
     let _ = app.update(Message::Step(StepMessage::Cast(CastMessage::Apply)));
-    finish_compute(&mut app, id);
-    assert_eq!(app.workbook.get(id).unwrap().steps().len(), 3);
-    assert_eq!(schema(&app).fields().len(), 5);
+    assert_eq!(app.workbook.get(id).unwrap().steps().len(), 2);
+    assert_eq!(schema(&app).fields().len(), columns + 1);
     let _ = app.update(Message::Action(Action::Undo));
     assert_eq!(app.workbook.get(id).unwrap().steps().len(), 1);
 
     // Edit it: back to null on error, so the error column goes away.
     let _ = app.update(Message::EditStep(0));
     let _ = app.update(Message::Step(StepMessage::Cast(CastMessage::OnError(
-        veta_core::steps::OnError::Null,
+        veta_core::OnError::Null,
     ))));
     let _ = app.update(Message::Step(StepMessage::Cast(CastMessage::Apply)));
     assert_eq!(app.workbook.get(id).unwrap().steps().len(), 1);
@@ -592,7 +582,7 @@ fn custom_duplicate_and_index_columns() {
     // Edit the first custom column.
     let _ = app.update(Message::EditStep(0));
     let _ = app.update(Message::Step(StepMessage::Custom(
-        CustomMessage::Expression("text(score)".into()),
+        CustomMessage::Expression("[score] & \"\"".into()),
     )));
     let _ = app.update(Message::Step(StepMessage::Custom(CustomMessage::Apply)));
     assert_eq!(schema(&app).field(3 + 2).data_type(), &DataType::Utf8);

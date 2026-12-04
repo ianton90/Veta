@@ -318,7 +318,7 @@ impl ColumnDialog {
     }
 
     /// Handles a message. Returns the step to add on submit.
-    pub fn update(&mut self, message: ColumnMessage) -> Option<Step> {
+    pub fn update(&mut self, message: ColumnMessage) -> Option<Op> {
         self.error = None;
         match message {
             ColumnMessage::Name(name) => self.name = name,
@@ -375,20 +375,19 @@ impl ColumnDialog {
                     }
                 };
                 return Some(match &self.mode {
-                    ColumnMode::Add { at } => Step::AddColumn {
+                    ColumnMode::Add { at } => Op::InsertColumn {
                         name,
                         data_type,
                         at: *at,
                     },
-                    ColumnMode::AddField { column, path } => Step::AddField {
+                    ColumnMode::AddField { column, path } => Op::AddField {
                         column: column.clone(),
                         path: path.clone(),
                         name,
                         data_type,
                     },
-                    ColumnMode::Rename { from } => Step::RenameColumn {
-                        from: from.clone(),
-                        to: name,
+                    ColumnMode::Rename { from } => Op::Rename {
+                        names: vec![(from.clone(), name)],
                     },
                 });
             }
@@ -456,11 +455,11 @@ impl ColumnDialog {
 
 /// The kind picker for the type at `path`.
 impl StepDialog for ColumnDialog {
-    fn update(&mut self, message: StepMessage) -> Option<Step> {
+    fn update(&mut self, message: StepMessage) -> Option<Vec<Op>> {
         let StepMessage::Column(message) = message else {
             return None;
         };
-        ColumnDialog::update(self, message)
+        ColumnDialog::update(self, message).map(|op| vec![op])
     }
 
     fn cancels(&self, message: &StepMessage) -> bool {
@@ -595,7 +594,7 @@ mod tests {
         ));
         assert_eq!(
             add.update(ColumnMessage::Submit),
-            Some(Step::AddColumn {
+            Some(Op::InsertColumn {
                 name: "total".into(),
                 data_type: DataType::Float64,
                 at: 2
@@ -612,7 +611,7 @@ mod tests {
         let scores = veta_core::display::map_type(DataType::Date32, DataType::Int64);
         assert_eq!(
             map.update(ColumnMessage::Submit),
-            Some(Step::AddColumn {
+            Some(Op::InsertColumn {
                 name: "scores".into(),
                 data_type: scores.clone(),
                 at: 0
@@ -624,7 +623,7 @@ mod tests {
         xyz.update(ColumnMessage::Length(vec![], "x".into()));
         assert_eq!(xyz.update(ColumnMessage::Submit), None, "not a length");
         xyz.update(ColumnMessage::Length(vec![], "2".into()));
-        let Some(Step::AddColumn { data_type, .. }) = xyz.update(ColumnMessage::Submit) else {
+        let Some(Op::InsertColumn { data_type, .. }) = xyz.update(ColumnMessage::Submit) else {
             panic!("a step");
         };
         assert_eq!(
@@ -644,9 +643,8 @@ mod tests {
         rename.update(ColumnMessage::Name("b".into()));
         assert_eq!(
             rename.update(ColumnMessage::Submit),
-            Some(Step::RenameColumn {
-                from: "a".into(),
-                to: "b".into()
+            Some(Op::Rename {
+                names: vec![("a".into(), "b".into())]
             })
         );
     }

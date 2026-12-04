@@ -53,6 +53,11 @@ fn operators_as_excel() {
 fn functions_any_case() {
     assert_eq!(f("SQRT(b)").to_formula().unwrap(), "SQRT(b)");
     same(f("Sqrt([b])"), math::sqrt(col("b")));
+    // The test batch starts at row 100.
+    assert_eq!(
+        ints(f("row()")),
+        [Some(101), Some(102), Some(103), Some(104)]
+    );
     assert_eq!(
         ints(f("IF(b > 1, b, 0 - b)")),
         [Some(2), Some(2), Some(0), Some(5)]

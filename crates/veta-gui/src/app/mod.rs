@@ -25,7 +25,6 @@ pub(crate) use menus::*;
 pub(crate) use messages::*;
 pub(crate) use state::*;
 pub(crate) use steps::*;
-pub(crate) use view::*;
 
 use crate::dialogs::{
     CastDialog, ChooseColumns, ChooseMessage, CollectDialog, ColumnDialog, CombineDialog,
@@ -33,6 +32,7 @@ use crate::dialogs::{
     ImportMessage, MergeDialog, MetadataDialog, MetadataMessage, ReplaceDialog, RowsDialog,
     RowsMessage, SortDialog, SplitDialog, StepDialog, StepMessage, WriterDialog, WriterMessage,
 };
+use crate::document::{Command, ComputeJob, Document, DocumentId, Status, Workbook, is_positional};
 use crate::grid::{GRID_ID, GridEvent, GridView, MenuTarget, Nav, Selection};
 use crate::i18n::errors::{error_text, io_text};
 use crate::i18n::{tr, tr_with};
@@ -52,16 +52,13 @@ use iced::{
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use veta_core::DataFrame;
 use veta_core::arrow::array::ArrayRef;
 use veta_core::convert::ImportReport;
+use veta_core::recipe::Op;
 use veta_core::stats::ColumnStats;
-use veta_core::steps::{
-    Cast, ComputeJob, Computed, Condition, CustomColumn, Fill, Filter, FilterOp, Merge, Replace,
-    Sort, SortKey, Split, Status, Step, TextOp,
-};
-use veta_core::{Command, Document, DocumentId, OpenOptions, Workbook, controller};
 
 /// Id of the formula bar's text input.
 pub(crate) const FORMULA_ID: iced::widget::Id = iced::widget::Id::new("formula");
@@ -578,7 +575,7 @@ impl App {
         let Some(doc) = self.workbook.get_mut(id) else {
             return false;
         };
-        match controller::execute(doc, command) {
+        match doc.execute(command) {
             Ok(()) => {
                 self.refresh(id);
                 true
@@ -600,10 +597,7 @@ impl App {
         let previewing = self
             .tab(id)
             .is_some_and(|t| t.grid.preview().is_some() || t.grid.filter().is_some());
-        let ready = self
-            .workbook
-            .get(id)
-            .is_some_and(|d| d.status() == &Status::Ready);
+        let ready = self.workbook.get(id).is_some_and(|d| d.status().is_ready());
         !previewing && ready
     }
 

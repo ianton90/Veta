@@ -81,8 +81,11 @@ pub(crate) struct App {
 pub(crate) struct Computing {
     pub(crate) document: DocumentId,
     pub(crate) target: Target,
-    /// The job's key; it is stale once the document's key differs.
-    pub(crate) key: Vec<u64>,
+    /// Identifies the job's messages.
+    pub(crate) job: u64,
+    /// The frame it computes: it is stale once the document (or filter)
+    /// no longer wants it.
+    pub(crate) frame: DataFrame,
     pub(crate) step: usize,
     pub(crate) progress: f32,
     pub(crate) cancel: Arc<AtomicBool>,

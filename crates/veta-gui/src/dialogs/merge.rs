@@ -88,11 +88,17 @@ impl MergeDialog {
 }
 
 impl StepDialog for MergeDialog {
-    fn update(&mut self, message: StepMessage) -> Option<Step> {
+    fn update(&mut self, message: StepMessage) -> Option<Vec<Op>> {
         let StepMessage::Merge(message) = message else {
             return None;
         };
-        MergeDialog::update(self, message).map(Step::Merge)
+        MergeDialog::update(self, message).map(|m| {
+            vec![Op::MergeColumns {
+                columns: m.columns,
+                separator: m.separator,
+                name: m.name,
+            }]
+        })
     }
 
     fn cancels(&self, message: &StepMessage) -> bool {

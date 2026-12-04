@@ -142,6 +142,21 @@ impl DataFrame {
         }
     }
 
+    /// This frame without progress reporting.
+    pub fn without_progress(&self) -> Self {
+        Self {
+            progress: None,
+            ..self.clone()
+        }
+    }
+
+    /// This frame with the changes `edit` makes, undone as one:
+    /// `df.change(|df| df.set(0, "a", 1)?.set(1, "a", 2))`.
+    pub fn change(&self, edit: impl FnOnce(&DataFrame) -> Result<DataFrame>) -> Result<Self> {
+        let edited = edit(&self.with_history(false))?;
+        Ok(self.changed_to(edited.node))
+    }
+
     // Sources.
 
     /// Replaces the data with a Parquet file's, read now or, if `lazy`,
@@ -203,6 +218,19 @@ impl DataFrame {
         Ok(frame)
     }
 
+    /// Runs the steps that need their whole input (a sort, a filter, fill
+    /// down, explode), so rows can be counted and read at once; other steps
+    /// of a lazy frame still run as data is read. The first that fails
+    /// gives its error.
+    pub fn run_pending_steps(&self) -> Result<()> {
+        self.check_not_broken()?;
+        let context = self.context();
+        for node in self.node.chain() {
+            node.run_whole(&context)?;
+        }
+        Ok(())
+    }
+
     // Inspecting.
 
     /// Rows; an error if a step is broken.
@@ -235,6 +263,20 @@ impl DataFrame {
             .iter()
             .map(|f| (f.name().clone(), f.data_type().clone()))
             .collect()
+    }
+
+    /// Whether the data is read from its file as needed (it didn't fit in
+    /// memory, or was read lazily) or is in memory.
+    pub fn source_mode(&self) -> crate::source::SourceMode {
+        self.node
+            .chain()
+            .iter()
+            .rev()
+            .find_map(|n| match n.effect() {
+                crate::plan::Effect::Data(source) => Some(source.mode()),
+                _ => None,
+            })
+            .unwrap_or(crate::source::SourceMode::InMemory)
     }
 
     /// Columns with their types, nullability and metadata.

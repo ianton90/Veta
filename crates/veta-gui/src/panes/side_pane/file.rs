@@ -52,7 +52,7 @@ pub(super) fn file_details(doc: &Document, ui: Ui) -> Element<'_, Message> {
     let metadata: Vec<_> = doc
         .metadata()
         .key_value
-        .iter()
+        .into_iter()
         .filter(|kv| kv.key != veta_core::io::ARROW_SCHEMA_KEY)
         .collect();
     let mut meta = column![

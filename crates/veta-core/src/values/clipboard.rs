@@ -10,36 +10,36 @@ use arrow::datatypes::Schema;
 use crate::display::PathPart;
 use crate::display::{field_array, json_column};
 use crate::error::Result;
-use crate::model::Document;
+use crate::frame::DataFrame;
 use crate::values::node::Node;
 
 /// The cells in `rows` × `columns` as tab-separated text, with the column
 /// names first if `header`. Nulls are empty; nested values are JSON.
 pub fn copy_text(
-    doc: &Document,
+    df: &DataFrame,
     rows: Range<usize>,
     columns: Range<usize>,
     header: bool,
 ) -> Result<String> {
     let targets: Vec<(usize, Vec<String>)> = columns.map(|c| (c, Vec::new())).collect();
-    copy_fields(doc, rows, &targets, header)
+    copy_fields(df, rows, &targets, header)
 }
 
 /// Like [`copy_text`], for columns or fields of struct columns: each target
 /// is a column index and the field names down to the field (empty for the
 /// column). Field headers are `column.field`.
 pub fn copy_fields(
-    doc: &Document,
+    df: &DataFrame,
     rows: Range<usize>,
     targets: &[(usize, Vec<String>)],
     header: bool,
 ) -> Result<String> {
     let mut lines: Vec<Vec<Option<String>>> = Vec::new();
     if header {
-        lines.push(header_line(&doc.schema(), targets).collect());
+        lines.push(header_line(&df.schema(), targets).collect());
     }
     if !rows.is_empty() {
-        let batch = doc.read(rows)?;
+        let batch = df.rows(rows)?;
         let missing = || invalid!(FieldGone);
         let arrays = targets
             .iter()
@@ -93,8 +93,8 @@ fn header_line<'a>(
 
 /// The value at `path` inside cell (`row`, `column`) as clipboard text:
 /// JSON for nested values, empty for null.
-pub fn copy_value(doc: &Document, row: usize, column: usize, path: &[PathPart]) -> Result<String> {
-    let batch = doc.read(row..row + 1)?;
+pub fn copy_value(df: &DataFrame, row: usize, column: usize, path: &[PathPart]) -> Result<String> {
+    let batch = df.rows(row..row + 1)?;
     let node = Node::new(batch.column(column).clone(), 0)
         .get(path)
         .ok_or_else(|| invalid!(EntryGone))?;
@@ -187,7 +187,7 @@ mod tests {
         let dir = veta_testkit::TempDir::new();
         let path = dir.join("n.parquet");
         veta_testkit::fixtures::nested(&path);
-        let doc = Document::open(&path, crate::io::OpenOptions::default()).unwrap();
+        let doc = crate::read_parquet(&path, false).unwrap();
         let column = |name: &str| doc.schema().index_of(name).unwrap();
         let copy =
             |row, name: &str, path: &[PathPart]| copy_value(&doc, row, column(name), path).unwrap();
@@ -256,7 +256,7 @@ mod tests {
         let dir = veta_testkit::TempDir::new();
         let path = dir.join("n.parquet");
         veta_testkit::fixtures::nested(&path);
-        let doc = Document::open(&path, crate::OpenOptions::default()).unwrap();
+        let doc = crate::read_parquet(&path, false).unwrap();
         let text = copy_text(&doc, 0..2, 0..3, true).unwrap();
         assert_eq!(
             text,

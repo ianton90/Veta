@@ -12,16 +12,10 @@ impl App {
                     let cancel = matches!(message, RowsMessage::Cancel);
                     if let Some(command) = dialog.update(message) {
                         let inserted = match &command {
-                            Command::AddStep(Step::InsertRows { at, count }) => {
-                                Some(*at..at + count)
-                            }
+                            Command::AddStep(Op::InsertRows { at, count }) => Some(*at..at + count),
                             _ => None,
                         };
-                        match self
-                            .workbook
-                            .get_mut(id)
-                            .map(|d| controller::execute(d, command))
-                        {
+                        match self.workbook.get_mut(id).map(|d| d.execute(command)) {
                             Some(Ok(())) => {
                                 self.dialog = None;
                                 self.refresh(id);
@@ -102,7 +96,7 @@ impl App {
         };
         let at = if below { rows.end } else { rows.start };
         let count = rows.len();
-        if self.execute(id, Command::AddStep(Step::InsertRows { at, count })) {
+        if self.execute(id, Command::AddStep(Op::InsertRows { at, count })) {
             self.grid_do(id, |grid, doc| grid.select_rows(at..at + count, doc));
         }
     }
@@ -113,7 +107,7 @@ impl App {
         let Some(at) = self.workbook.get(id).map(Document::num_rows) else {
             return;
         };
-        if self.execute(id, Command::AddStep(Step::InsertRows { at, count: 1 })) {
+        if self.execute(id, Command::AddStep(Op::InsertRows { at, count: 1 })) {
             self.grid_do(id, |grid, doc| grid.select_rows(at..at + 1, doc));
         }
     }
@@ -147,20 +141,18 @@ impl App {
         ) else {
             return;
         };
-        let delete: Vec<_> = [0..rows.start, rows.end..total]
-            .into_iter()
-            .filter(|r| !r.is_empty())
-            .collect();
-        if !delete.is_empty() {
+        if rows.len() < total {
             self.edit = None;
-            self.execute(id, Command::AddStep(Step::DeleteRows { rows: delete }));
+            let rows = veta_core::Rows::Range(rows);
+            self.execute(id, Command::AddStep(Op::KeepRows { rows }));
         }
     }
 
     pub(crate) fn delete_rows(&mut self, id: DocumentId) {
         self.edit = None;
         if let Some(rows) = self.selected_rows(id) {
-            self.execute(id, Command::AddStep(Step::DeleteRows { rows: vec![rows] }));
+            let rows = veta_core::Rows::Range(rows);
+            self.execute(id, Command::AddStep(Op::DropRows { rows }));
         }
     }
 }

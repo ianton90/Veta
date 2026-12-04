@@ -525,6 +525,35 @@ pub fn pi() -> Expr {
     Expr::from(PI)
 }
 
+/// The row's number, counted from 1.
+pub fn row() -> Expr {
+    call(Row, vec![])
+}
+
+#[derive(Debug)]
+struct Row;
+
+impl Function for Row {
+    fn formula(&self, _args: &[String]) -> Option<String> {
+        Some("row()".into())
+    }
+
+    fn name(&self) -> &str {
+        "row"
+    }
+
+    fn data_type(&self, _args: &[DataType]) -> Result<DataType> {
+        Ok(DataType::Int64)
+    }
+
+    fn eval(&self, _args: &[ArrayRef], at: &Eval) -> Result<ArrayRef> {
+        let first = at.first_row as i64 + 1;
+        Ok(Arc::new(Int64Array::from_iter_values(
+            first..first + at.rows as i64,
+        )))
+    }
+}
+
 /// √(a² + b²), without overflow for large values.
 pub fn hypot(a: impl Into<Expr>, b: impl Into<Expr>) -> Expr {
     real2("hypot", f64::hypot, a, b)

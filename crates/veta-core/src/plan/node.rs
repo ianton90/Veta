@@ -3,7 +3,7 @@
 //! frames (and the history) keep their own nodes with their outputs.
 
 use std::ops::Range;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use arrow::array::{ArrayRef, UInt32Array};
 use arrow::compute::{concat_batches, take_record_batch};
@@ -33,6 +33,8 @@ pub(crate) struct Node {
     effect: Effect,
     /// What an [`Effect::Later`] step computed (or its error).
     computed: OnceLock<Effect>,
+    /// Held while computing it, so it is computed once.
+    computing: Mutex<()>,
     /// The new columns of an [`Effect::Derived`] step, when kept.
     derived: OnceLock<Arc<Table>>,
     rows: OnceLock<usize>,
@@ -53,6 +55,7 @@ impl Node {
             schema,
             effect,
             computed: OnceLock::new(),
+            computing: Mutex::new(()),
             derived: OnceLock::new(),
             rows: OnceLock::new(),
             file,
@@ -103,7 +106,7 @@ impl Node {
     pub(crate) fn run(self: &Arc<Self>, context: &Context) -> Result<()> {
         match &self.effect {
             Effect::Later => {
-                if let Effect::Broken(error) = self.computed(context) {
+                if let Effect::Broken(error) = self.computed(context)? {
                     return Err(error.clone());
                 }
             }
@@ -113,6 +116,22 @@ impl Node {
             _ => {}
         }
         Ok(())
+    }
+
+    /// Whether this step needs its whole input and hasn't run yet.
+    pub(crate) fn pending(&self) -> bool {
+        matches!(self.effect, Effect::Later) && self.computed.get().is_none()
+    }
+
+    /// Runs this step if it needs its whole input; its error if it fails.
+    pub(crate) fn run_whole(&self, context: &Context) -> Result<()> {
+        match &self.effect {
+            Effect::Later => match self.computed(context)? {
+                Effect::Broken(error) => Err(error.clone()),
+                _ => Ok(()),
+            },
+            _ => Ok(()),
+        }
     }
 
     /// This node with `step` after it, which doesn't fit (`error`), or
@@ -182,21 +201,42 @@ impl Node {
     }
 
     /// What a later step computed, computing it now if needed. Errors come
-    /// back as [`Effect::Broken`].
-    fn computed(&self, context: &Context) -> &Effect {
-        self.computed.get_or_init(|| {
-            let (Some(step), Some(parent)) = (&self.step, &self.parent) else {
-                return Effect::Unplanned;
-            };
-            step.compute(parent, context).unwrap_or_else(Effect::Broken)
-        })
+    /// back as [`Effect::Broken`], except cancelling: it is computed again
+    /// when next needed.
+    fn computed(&self, context: &Context) -> Result<&Effect> {
+        if let Some(effect) = self.computed.get() {
+            return Ok(effect);
+        }
+        let _computing = self.computing.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(effect) = self.computed.get() {
+            return Ok(effect);
+        }
+        let (Some(step), Some(parent)) = (&self.step, &self.parent) else {
+            return Ok(self.computed.get_or_init(|| Effect::Unplanned));
+        };
+        let effect = match step.compute(parent, context) {
+            Err(Error::Cancelled) => return Err(Error::Cancelled),
+            result => result.unwrap_or_else(Effect::Broken),
+        };
+        Ok(self.computed.get_or_init(|| effect))
     }
 
     /// How the output is read, with a later step's output computed.
-    fn resolved(&self) -> &Effect {
+    fn resolved(&self) -> Result<&Effect> {
         match &self.effect {
             Effect::Later => self.computed(&Context::default()),
-            effect => effect,
+            effect => Ok(effect),
+        }
+    }
+
+    /// Why the step has no output: it doesn't fit its input, or failed
+    /// when it ran.
+    pub(crate) fn failure(&self) -> Option<&Error> {
+        match (&self.effect, self.computed.get()) {
+            (Effect::Broken(error), _) | (Effect::Later, Some(Effect::Broken(error))) => {
+                Some(error)
+            }
+            _ => None,
         }
     }
 
@@ -204,7 +244,7 @@ impl Node {
     /// data (a source, a kept table).
     pub(crate) fn source(&self) -> Option<&Arc<dyn DataSource>> {
         match self.resolved() {
-            Effect::Data(source) => Some(source),
+            Ok(Effect::Data(source)) => Some(source),
             _ => None,
         }
     }
@@ -214,7 +254,7 @@ impl Node {
         if let Some(&rows) = self.rows.get() {
             return Ok(rows);
         }
-        let rows = match self.resolved() {
+        let rows = match self.resolved()? {
             Effect::Data(source) => source.num_rows(),
             Effect::Rows(selection) => selection.len(),
             Effect::Order(order) => order.len(),
@@ -250,9 +290,12 @@ impl Node {
         let end = range.end.min(self.rows()?);
         let range = range.start.min(end)..end;
         let schema: SchemaRef = Arc::new(self.schema.project(columns)?);
-        let arrays = match self.resolved() {
+        let options = RecordBatchOptions::new().with_row_count(Some(range.len()));
+        let arrays = match self.resolved()? {
             Effect::Broken(error) => return Err(error.clone()),
             Effect::Later => return Err(invalid!(ComputeFirst)),
+            // Only the row count (e.g. for a formula of no columns).
+            _ if columns.is_empty() => Vec::new(),
             Effect::Unplanned => self
                 .parent()
                 .read(range.clone(), columns)?
@@ -369,7 +412,6 @@ impl Node {
                 concat_batches(&input_schema, &parts)?.columns().to_vec()
             }
         };
-        let options = RecordBatchOptions::new().with_row_count(Some(range.len()));
         Ok(RecordBatch::try_new_with_options(schema, arrays, &options)?)
     }
 
@@ -573,7 +615,7 @@ impl Node {
             let inputs: Vec<String> = pairs.iter().map(|(_, from)| from.clone()).collect();
             Some(parent.row_groups(&inputs)?.renamed(&pairs))
         };
-        match self.resolved() {
+        match self.resolved().ok()? {
             Effect::Data(source) => source.row_groups(names),
             Effect::Columns(map) => input(&|i| Some(map[i])),
             Effect::Derived(map) => input(&|i| match map[i] {

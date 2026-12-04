@@ -234,15 +234,6 @@ impl Document {
         Ok(view)
     }
 
-    /// A statistics pass over `columns` (all when empty) of the output.
-    /// Fails while a step is computing or broken.
-    pub fn stats_job(&self, columns: Vec<String>) -> Result<crate::stats::StatsJob> {
-        if self.status() != &Status::Ready {
-            return Err(invalid!(StatsNeedSteps));
-        }
-        crate::stats::StatsJob::new(self.pipeline.clone(), columns)
-    }
-
     /// Nulls, min and max of `column` from the file's footer, when the
     /// steps keep its values (renames, moves, sorts, other columns
     /// changed; inserted rows count as nulls).

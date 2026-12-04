@@ -7,7 +7,8 @@ use iced::widget::column;
 #[derive(Debug, Clone, PartialEq)]
 pub struct SortDialog {
     columns: Vec<String>,
-    keys: Vec<SortKey>,
+    keys: Vec<(String, Order)>,
+    nulls_first: bool,
 }
 
 /// Sort direction, for the pick list.
@@ -30,7 +31,7 @@ impl std::fmt::Display for Direction {
 pub enum SortMessage {
     Column(usize, String),
     Direction(usize, Direction),
-    Nulls(usize, Nulls),
+    Nulls(Nulls),
     Add,
     Remove(usize),
     Apply,
@@ -54,44 +55,41 @@ impl std::fmt::Display for Nulls {
 }
 
 impl SortDialog {
-    pub fn new(columns: Vec<String>, sort: &Sort) -> Self {
+    /// A dialog sorting by `keys`, nulls first or last.
+    pub fn new(columns: Vec<String>, keys: Vec<(String, Order)>, nulls_first: bool) -> Self {
         Self {
             columns,
-            keys: sort.keys.clone(),
+            keys,
+            nulls_first,
         }
     }
 
-    /// Handles a message. Returns the sort to apply on submit.
-    pub fn update(&mut self, message: SortMessage) -> Option<Sort> {
+    /// Handles a message. Returns the sort step on submit.
+    pub fn update(&mut self, message: SortMessage) -> Option<Op> {
         match message {
             SortMessage::Column(i, column) => {
                 if let Some(key) = self.keys.get_mut(i) {
-                    key.column = column;
+                    key.0 = column;
                 }
             }
             SortMessage::Direction(i, direction) => {
                 if let Some(key) = self.keys.get_mut(i) {
-                    key.descending = direction == Direction::Descending;
+                    key.1 = match direction {
+                        Direction::Ascending => Order::Asc,
+                        Direction::Descending => Order::Desc,
+                    };
                 }
             }
-            SortMessage::Nulls(i, nulls) => {
-                if let Some(key) = self.keys.get_mut(i) {
-                    key.nulls_first = nulls == Nulls::First;
-                }
-            }
+            SortMessage::Nulls(nulls) => self.nulls_first = nulls == Nulls::First,
             SortMessage::Add => {
                 let column = self
                     .columns
                     .iter()
-                    .find(|c| !self.keys.iter().any(|k| &k.column == *c))
+                    .find(|c| !self.keys.iter().any(|k| &k.0 == *c))
                     .or(self.columns.first())
                     .cloned()
                     .unwrap_or_default();
-                self.keys.push(SortKey {
-                    column,
-                    descending: false,
-                    nulls_first: false,
-                });
+                self.keys.push((column, Order::Asc));
             }
             SortMessage::Remove(i) => {
                 if self.keys.len() > 1 && i < self.keys.len() {
@@ -100,8 +98,9 @@ impl SortDialog {
             }
             SortMessage::Cancel => {}
             SortMessage::Apply => {
-                return Some(Sort {
+                return Some(Op::Sort {
                     keys: self.keys.clone(),
+                    nulls_first: self.nulls_first,
                 });
             }
         }
@@ -111,10 +110,9 @@ impl SortDialog {
     pub fn view(&self, tokens: Tokens) -> Element<'_, SortMessage> {
         let mut list = column![].spacing(8);
         for (i, key) in self.keys.iter().enumerate() {
-            let direction = if key.descending {
-                Direction::Descending
-            } else {
-                Direction::Ascending
+            let direction = match key.1 {
+                Order::Asc => Direction::Ascending,
+                Order::Desc => Direction::Descending,
             };
             let mut remove = button(text("✕")).style(button::text);
             if self.keys.len() > 1 {
@@ -128,7 +126,7 @@ impl SortDialog {
                         "ST_DLG_SORT_THEN_BY"
                     }))
                     .width(60),
-                    pick_list(self.columns.clone(), Some(key.column.clone()), move |c| {
+                    pick_list(self.columns.clone(), Some(key.0.clone()), move |c| {
                         SortMessage::Column(i, c)
                     })
                     .width(Length::Fill),
@@ -136,16 +134,6 @@ impl SortDialog {
                         [Direction::Ascending, Direction::Descending],
                         Some(direction),
                         move |d| SortMessage::Direction(i, d)
-                    )
-                    .width(130),
-                    pick_list(
-                        [Nulls::Last, Nulls::First],
-                        Some(if key.nulls_first {
-                            Nulls::First
-                        } else {
-                            Nulls::Last
-                        }),
-                        move |n| SortMessage::Nulls(i, n)
                     )
                     .width(130),
                     remove,
@@ -160,6 +148,16 @@ impl SortDialog {
             button(text(tr("ST_DLG_SORT_ADD")))
                 .style(button::text)
                 .on_press(SortMessage::Add),
+            pick_list(
+                [Nulls::Last, Nulls::First],
+                Some(if self.nulls_first {
+                    Nulls::First
+                } else {
+                    Nulls::Last
+                }),
+                SortMessage::Nulls
+            )
+            .width(160),
             text(tr("ST_DLG_SORT_NOTE")).color(tokens.muted_text),
             buttons("ST_COMMON_OK", SortMessage::Cancel, SortMessage::Apply),
         ]
@@ -169,11 +167,11 @@ impl SortDialog {
 }
 
 impl StepDialog for SortDialog {
-    fn update(&mut self, message: StepMessage) -> Option<Step> {
+    fn update(&mut self, message: StepMessage) -> Option<Vec<Op>> {
         let StepMessage::Sort(message) = message else {
             return None;
         };
-        SortDialog::update(self, message).map(Step::Sort)
+        SortDialog::update(self, message).map(|op| vec![op])
     }
 
     fn cancels(&self, message: &StepMessage) -> bool {

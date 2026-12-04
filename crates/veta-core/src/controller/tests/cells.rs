@@ -55,9 +55,13 @@ fn copy_and_paste_struct_fields() {
     fixtures::nested(&path);
     let mut doc = Document::open(&path, OpenOptions::default()).unwrap();
     let field = |c: usize, path: &[&str]| (c, path.iter().map(|p| p.to_string()).collect());
-    let text =
-        crate::clipboard::copy_fields(&doc, 0..3, &[field(1, &["y"]), field(5, &["home"])], true)
-            .unwrap();
+    let text = crate::clipboard::copy_fields(
+        &crate::read_parquet(&path, false).unwrap(),
+        0..3,
+        &[field(1, &["y"]), field(5, &["home"])],
+        true,
+    )
+    .unwrap();
     assert_eq!(
         text, "point.y\towner.home\n2\t\"{\"\"x\"\":5,\"\"y\"\":6}\"\n\t\n\t\n",
         "JSON quoted as TSV"

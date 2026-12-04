@@ -13,11 +13,6 @@ pub(crate) fn computing_label(doc: &Document, c: &Computing) -> String {
     }
 }
 
-/// How to refer to a column in a formula.
-pub(crate) fn formula_reference(column: &str) -> String {
-    format!("[{column}]")
-}
-
 pub(crate) fn divider<'a>(tokens: Tokens, vertical: bool) -> Element<'a, Message> {
     let style = move |_theme: &Theme| rule::Style {
         color: tokens.border,
@@ -146,12 +141,8 @@ impl App {
             filter_active: self
                 .active_document()
                 .is_some_and(|(tab, doc)| tab.grid.filter_counts(doc).is_some()),
-            can_undo: self
-                .active_document()
-                .is_some_and(|(_, d)| d.history().can_undo()),
-            can_redo: self
-                .active_document()
-                .is_some_and(|(_, d)| d.history().can_redo()),
+            can_undo: self.active_document().is_some_and(|(_, d)| d.can_undo()),
+            can_redo: self.active_document().is_some_and(|(_, d)| d.can_redo()),
             details_visible: self.show_side_pane,
             mode: self.config.appearance.mode,
             tokens: ui.tokens,
@@ -287,7 +278,7 @@ impl App {
                 let name = self
                     .workbook
                     .get(*document)
-                    .map(Document::title)
+                    .map(|d| d.title_or(&tr("ST_DOC_UNTITLED")))
                     .unwrap_or_default();
                 dialogs::confirm_close(name, ui.tokens)
             }

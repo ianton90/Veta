@@ -64,6 +64,20 @@ impl DataFrame {
         Ok(whole)
     }
 
+    /// `columns` (by name) read in pieces on all cores, each handed to `map`
+    /// in order with its first row.
+    pub(crate) fn read_columns_parallel<T: Send + 'static>(
+        &self,
+        columns: &[String],
+        map: impl Fn(Vec<RecordBatch>, usize) -> Result<T> + Send + Sync + 'static,
+    ) -> crate::parallel::Ordered<T> {
+        let positions = columns
+            .iter()
+            .filter_map(|c| self.schema_ref().index_of(c).ok())
+            .collect();
+        self.node.read_parallel(Some(positions), None, map)
+    }
+
     /// `stats` of each of `columns` (`..` for all), in one pass: one list
     /// per column, in the order given.
     pub fn stats(

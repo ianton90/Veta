@@ -2,6 +2,7 @@
 
 use super::documents::file_label;
 use super::*;
+use veta_core::convert::ExportFormat;
 
 /// The file kind an export format writes.
 pub(crate) fn export_kind(choice: dialogs::ExportChoice) -> FileKind {
@@ -41,19 +42,17 @@ impl App {
                     if let Some(options) = dialog.update(message) {
                         let path = dialog.path.clone();
                         self.dialog = None;
-                        let budget = veta_core::memory::budget();
                         self.opening.push(path.clone());
                         let worker_path = path.clone();
                         return self.start_transfer(
                             Some(path.clone()),
                             tr_with("ST_MSG_IMPORTING", &[("name", &file_label(&path))]),
-                            move |progress| {
-                                veta_core::convert::import_csv(
-                                    &worker_path,
-                                    &options,
-                                    budget,
-                                    progress,
-                                )
+                            move |report| {
+                                super::documents::import(&worker_path, report, |p| {
+                                    veta_core::DataFrame::new()
+                                        .with_progress(p)
+                                        .read_csv(&worker_path, options)
+                                })
                                 .map(Slot::new)
                             },
                             move |result| Message::Imported(path.clone(), result),
@@ -106,8 +105,19 @@ impl App {
                 return self.start_transfer(
                     None,
                     tr_with("ST_MSG_EXPORTING", &[("name", &file_label(&path))]),
-                    move |progress| {
-                        veta_core::convert::export(&output, &path, &format, progress).map(|()| path)
+                    move |report| {
+                        crate::document::run_with_progress(
+                            |p| {
+                                let output = output.with_progress(p);
+                                match format {
+                                    ExportFormat::Csv(options) => output.write_csv(&path, options),
+                                    ExportFormat::JsonLines => output.write_ndjson(&path),
+                                    ExportFormat::JsonArray => output.write_json(&path),
+                                }
+                            },
+                            report,
+                        )
+                        .map(|()| path)
                     },
                     Message::Exported,
                 );

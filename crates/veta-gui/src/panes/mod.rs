@@ -5,10 +5,11 @@
 use crate::fonts::{text, text_input};
 use std::path::PathBuf;
 
+use crate::document::{Document, DocumentId, Status};
 use crate::i18n::{tr, tr_with};
 use iced::widget::{button, center, column, container, progress_bar, row, rule, scrollable};
 use iced::{Alignment, Background, Border, Color, Element, Length, Theme};
-use veta_core::{Document, DocumentId, SourceMode};
+use veta_core::source::SourceMode;
 use veta_fmt::{abbreviate, human_bytes};
 
 use crate::app::{Edit, FORMULA_ID, MenuItem, Message, SideTab, Tab, Ui};
@@ -20,7 +21,6 @@ use crate::settings::theme::Tokens;
 
 use veta_core::arrow::datatypes::DataType;
 use veta_core::stats::ColumnStats;
-use veta_core::steps::Status;
 
 mod formula_bar;
 mod menus;

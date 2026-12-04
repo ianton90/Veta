@@ -13,7 +13,7 @@ use arrow::array::{Array, ArrayRef, BooleanArray, Scalar, UInt64Array};
 use arrow::compute::kernels::cmp;
 use arrow::datatypes::DataType;
 
-use super::types::{common, to};
+use super::types::{compared, to};
 use super::{Expr, Kind};
 
 /// What a file's statistics say about one column, one value per row group
@@ -175,7 +175,7 @@ fn compare_value(order: Order, c: &ColumnStats, v: &ArrayRef, groups: usize) -> 
         // A comparison with null is null: true nowhere.
         return Some(Cond::constant(false, groups));
     }
-    let t = common(c.min.data_type(), v.data_type())?;
+    let t = compared(c.min.data_type(), v.data_type())?;
     if is_float(&t) {
         let as_float = to(v, &DataType::Float64).ok()?;
         let value = as_float

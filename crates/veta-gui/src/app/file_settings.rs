@@ -2,6 +2,25 @@
 
 use super::*;
 
+/// `metadata` with `changes` made.
+fn changed_metadata(
+    mut metadata: veta_core::model::FileMetadata,
+    changes: Vec<dialogs::MetadataChange>,
+) -> veta_core::model::FileMetadata {
+    for change in changes {
+        match change {
+            dialogs::MetadataChange::File(entries) => metadata.key_value = entries,
+            dialogs::MetadataChange::Column { column, entries } => {
+                match metadata.columns.iter_mut().find(|(c, _)| *c == column) {
+                    Some((_, old)) => *old = entries,
+                    None => metadata.columns.push((column, entries)),
+                }
+            }
+        }
+    }
+    metadata
+}
+
 /// Each top-level column with its metadata: as edited in Veta, otherwise
 /// the column's own (sorted by key).
 pub(crate) fn column_metadata(doc: &Document) -> Vec<(String, Vec<veta_core::model::KeyValue>)> {
@@ -50,15 +69,19 @@ impl App {
                 if let Some(Dialog::Metadata { document, dialog }) = &mut self.dialog {
                     let id = *document;
                     let cancel = matches!(message, MetadataMessage::Cancel);
-                    if let Some(commands) = dialog.update(message) {
+                    if let Some(changes) = dialog.update(message) {
                         let result = match self.workbook.get_mut(id) {
-                            Some(doc) => commands
-                                .into_iter()
-                                .try_for_each(|command| controller::execute(doc, command)),
-                            None => Ok(()),
+                            Some(doc) if !changes.is_empty() => {
+                                let metadata = changed_metadata(doc.metadata(), changes);
+                                doc.execute(Command::SetMetadata(metadata))
+                            }
+                            _ => Ok(()),
                         };
                         match result {
-                            Ok(()) => self.dialog = None,
+                            Ok(()) => {
+                                self.dialog = None;
+                                self.refresh(id);
+                            }
                             Err(e) => dialog.set_error(error_text(&e)),
                         }
                     } else if cancel {

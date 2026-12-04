@@ -18,7 +18,7 @@ use super::accumulator::Accumulator;
 pub use super::distribution::Distribution;
 use super::full::full_column;
 use crate::error::{Error, Result, invalid};
-use crate::steps::Pipeline;
+use crate::frame::DataFrame;
 
 /// Distinct values counted exactly before switching to an estimate.
 pub const EXACT_DISTINCT_LIMIT: usize = 1_000_000;
@@ -120,7 +120,7 @@ pub struct TextLengths {
 /// thread. Create it with [`StatsJob::new`].
 #[derive(Debug, Clone)]
 pub struct StatsJob {
-    pipeline: Pipeline,
+    frame: DataFrame,
     columns: Vec<String>,
     options: StatsOptions,
 }
@@ -156,10 +156,9 @@ impl StatsOptions {
 }
 
 impl StatsJob {
-    /// Statistics of `columns` (all columns when empty) of the pipeline's
-    /// output.
-    pub fn new(pipeline: Pipeline, columns: Vec<String>) -> Result<Self> {
-        let schema = pipeline.schema();
+    /// Statistics of `columns` (all columns when empty) of `frame`.
+    pub fn new(frame: DataFrame, columns: Vec<String>) -> Result<Self> {
+        let schema = frame.schema();
         for column in &columns {
             schema
                 .index_of(column)
@@ -171,7 +170,7 @@ impl StatsJob {
             columns
         };
         Ok(Self {
-            pipeline,
+            frame,
             columns,
             options: StatsOptions::default(),
         })
@@ -191,7 +190,7 @@ impl StatsJob {
     /// Runs the pass. `progress` gets the fraction done and returns `false`
     /// to cancel ([`Error::Cancelled`]).
     pub fn run(self, progress: &mut dyn FnMut(f32) -> bool) -> Result<Vec<ColumnStats>> {
-        let schema = self.pipeline.schema();
+        let schema = self.frame.schema();
         let indices = self
             .columns
             .iter()
@@ -205,7 +204,7 @@ impl StatsJob {
                 Accumulator::new(c.clone(), schema.field(i).data_type().clone(), self.options)
             })
             .collect();
-        let rows = self.pipeline.num_rows();
+        let rows = self.frame.num_rows()?;
         let options = self.options;
         // In exact mode a full pass per column follows the shared one; the
         // progress counts them all alike.
@@ -226,11 +225,9 @@ impl StatsJob {
         let estimating: Arc<Vec<AtomicU8>> =
             Arc::new(fields.iter().map(|_| AtomicU8::new(0)).collect());
         let flags = estimating.clone();
-        let pieces = self.pipeline.read_parallel(
-            self.pipeline.evaluated(),
-            0..rows,
-            Some(self.columns.clone()),
-            move |batches, first| {
+        let pieces = self
+            .frame
+            .read_columns_parallel(&self.columns, move |batches, first| {
                 let mut counted = Vec::with_capacity(fields.len());
                 for ((name, data_type), flag) in fields.iter().zip(flags.iter()) {
                     let mut acc = Accumulator::new(name.clone(), data_type.clone(), options);
@@ -254,8 +251,7 @@ impl StatsJob {
                     rows += batch.num_rows();
                 }
                 Ok((counted, rows))
-            },
-        );
+            });
         let mut done = 0;
         for piece in pieces {
             let (counted, n) = piece?;
@@ -282,7 +278,6 @@ impl StatsJob {
                 return Err(Error::Cancelled);
             }
         }
-        let level = self.pipeline.evaluated();
         let mut stats = Vec::with_capacity(accumulators.len());
         for (k, acc) in accumulators.into_iter().enumerate() {
             let column = [acc.column.clone()];
@@ -291,8 +286,7 @@ impl StatsJob {
                     let top = if options.top_values { TOP_VALUES } else { 0 };
                     let mut column_progress = |f: f32| progress((1.0 + k as f32 + f) / passes);
                     Some(full_column(
-                        &self.pipeline,
-                        level,
+                        &self.frame,
                         0..rows,
                         &acc.column,
                         acc.hashable().then(|| acc.data_type().clone()),
@@ -307,11 +301,9 @@ impl StatsJob {
             let (mut column_stats, top) = acc.finish(full);
             for (row, count) in top {
                 let row = row as usize;
-                let batch = self
-                    .pipeline
-                    .read_columns_at(level, row..row + 1, &column)?;
-                if batch.num_rows() == 1 {
-                    let value = batch.column(0).clone();
+                let batch = self.frame.rows(row..row + 1)?;
+                if let (1, Some(value)) = (batch.num_rows(), batch.column_by_name(&column[0])) {
+                    let value = value.clone();
                     column_stats.top_values.push(TopValue { value, count });
                 }
             }
@@ -421,13 +413,12 @@ pub fn to_json(stats: &[ColumnStats]) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::source::{DataSource, MemorySource};
     use arrow::array::{Int64Array, StringArray};
     use arrow::datatypes::{Field, Schema};
     use arrow::record_batch::RecordBatch;
     use std::sync::Arc;
 
-    fn pipeline(n: i64) -> Pipeline {
+    fn pipeline(n: i64) -> DataFrame {
         let schema = Arc::new(Schema::new(vec![
             Field::new("id", DataType::Int64, false),
             Field::new("name", DataType::Utf8, true),
@@ -448,8 +439,7 @@ mod tests {
             ],
         )
         .unwrap();
-        let source: Arc<dyn DataSource> = Arc::new(MemorySource::new(schema, vec![batch]).unwrap());
-        Pipeline::new(source)
+        DataFrame::from_batches(schema, vec![batch]).unwrap()
     }
 
     #[test]
@@ -563,8 +553,8 @@ mod tests {
             ],
         )
         .unwrap();
-        let source: Arc<dyn DataSource> = Arc::new(MemorySource::new(schema, vec![batch]).unwrap());
-        let stats = StatsJob::new(Pipeline::new(source), vec![])
+        let frame = DataFrame::from_batches(schema, vec![batch]).unwrap();
+        let stats = StatsJob::new(frame, vec![])
             .unwrap()
             .with_options(StatsOptions::ALL)
             .run(&mut |_| true)
@@ -607,8 +597,8 @@ mod tests {
             ]))],
         )
         .unwrap();
-        let source: Arc<dyn DataSource> = Arc::new(MemorySource::new(schema, vec![batch]).unwrap());
-        let stats = StatsJob::new(Pipeline::new(source), vec![])
+        let frame = DataFrame::from_batches(schema, vec![batch]).unwrap();
+        let stats = StatsJob::new(frame, vec![])
             .unwrap()
             .run(&mut |_| true)
             .unwrap();
@@ -630,7 +620,11 @@ mod tests {
         let path = dir.join("m.parquet");
         veta_testkit::fixtures::mixed_settings(&path);
         let doc = Document::open(&path, OpenOptions::default()).unwrap();
-        let full = doc.stats_job(vec![]).unwrap().run(&mut |_| true).unwrap();
+        let frame = crate::read_parquet(&path, false).unwrap();
+        let full = StatsJob::new(frame, vec![])
+            .unwrap()
+            .run(&mut |_| true)
+            .unwrap();
         for (column, stats) in ["id", "name", "flag"]
             .iter()
             .zip([&full[0], &full[1], &full[3]])

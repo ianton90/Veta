@@ -37,9 +37,9 @@ impl ChooseColumns {
         Self { keep, columns }
     }
 
-    /// Handles a message. Returns the command to run on apply, if it changes
+    /// Handles a message. Returns the step to add on apply, if it changes
     /// anything.
-    pub fn update(&mut self, message: ChooseMessage) -> Option<Option<Command>> {
+    pub fn update(&mut self, message: ChooseMessage) -> Option<Option<Op>> {
         match message {
             ChooseMessage::Toggle(i, on) => {
                 if let Some(column) = self.columns.get_mut(i) {
@@ -59,11 +59,11 @@ impl ChooseColumns {
                     .filter(|(_, on)| *on)
                     .map(|(name, _)| name.clone())
                     .collect();
+                let columns = veta_core::Columns::Names(names.clone());
                 let command = if self.keep {
-                    (names.len() < self.columns.len())
-                        .then_some(Command::AddStep(Step::KeepColumns { names }))
+                    (names.len() < self.columns.len()).then_some(Op::KeepColumns { columns })
                 } else {
-                    (!names.is_empty()).then_some(Command::AddStep(Step::RemoveColumns { names }))
+                    (!names.is_empty()).then_some(Op::DropColumns { columns })
                 };
                 return Some(command);
             }
@@ -125,17 +125,17 @@ mod tests {
         keep.update(ChooseMessage::Toggle(0, true));
         assert_eq!(
             keep.update(ChooseMessage::Apply),
-            Some(Some(Command::AddStep(Step::KeepColumns {
-                names: vec!["a".into()]
-            })))
+            Some(Some(Op::KeepColumns {
+                columns: veta_core::Columns::Names(vec!["a".into()])
+            }))
         );
         let mut remove = ChooseColumns::new(false, names, &["b".into()]);
         remove.update(ChooseMessage::Toggle(2, true));
         assert_eq!(
             remove.update(ChooseMessage::Apply),
-            Some(Some(Command::AddStep(Step::RemoveColumns {
-                names: vec!["b".into(), "c".into()]
-            })))
+            Some(Some(Op::DropColumns {
+                columns: veta_core::Columns::Names(vec!["b".into(), "c".into()])
+            }))
         );
     }
 }

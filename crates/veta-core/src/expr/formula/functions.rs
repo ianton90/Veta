@@ -262,6 +262,10 @@ static FUNCTIONS: &[Function] = &[
     f!("math", "asech", "asech(x)", |a| one(a, math::asech)),
     f!("math", "acsch", "acsch(x)", |a| one(a, math::acsch)),
     f!("math", "atan2", "atan2(y, x)", |a| two(a, math::atan2)),
+    f!("", "row", "row()", |a| {
+        a.count(0, 0)?;
+        ok(math::row())
+    }),
     f!("math", "pi", "pi()", |a| {
         a.count(0, 0)?;
         ok(math::pi())

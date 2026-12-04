@@ -2,7 +2,7 @@
 
 use super::*;
 use iced::widget::column;
-use veta_core::steps::{CellEdits, Step};
+use veta_core::recipe::{Cell, Op};
 
 /// Edits listed under an expanded edit-cells step; the rest are counted.
 const LISTED_EDITS: usize = 200;
@@ -111,8 +111,9 @@ pub(super) fn steps_pane<'a>(tab: &'a Tab, doc: &'a Document, ui: Ui) -> Element
     };
 
     let mut list: Vec<Element<'a, Message>> = vec![item(None, tr("ST_STEPS_SOURCE"), None, None)];
+    let status = doc.status();
     for (i, step) in steps.iter().enumerate() {
-        let note = match doc.status() {
+        let note = match &status {
             Status::Broken { step, error } if *step == i => {
                 Some((crate::i18n::errors::error_text(error), red))
             }
@@ -124,13 +125,21 @@ pub(super) fn steps_pane<'a>(tab: &'a Tab, doc: &'a Document, ui: Ui) -> Element
             _ => None,
         };
         let edits = match step {
-            Step::EditCells(edits) => Some(edits),
+            Op::Set { cells } => Some(cells),
             _ => None,
         };
         let open = edits.is_some() && tab.expanded_steps.contains(&i);
+        let name = match step {
+            // Read back into conditions where it can be.
+            Op::Filter { condition } => doc
+                .schema_at(i)
+                .map(|schema| crate::i18n::model::filter_name(condition, &schema))
+                .unwrap_or_else(|| crate::i18n::model::step_name(step)),
+            _ => crate::i18n::model::step_name(step),
+        };
         list.push(item(
             Some(i),
-            format!("{}. {}", i + 1, crate::i18n::model::step_name(step)),
+            format!("{}. {name}", i + 1),
             note,
             edits.map(|_| open),
         ));
@@ -168,7 +177,7 @@ pub(super) fn steps_pane<'a>(tab: &'a Tab, doc: &'a Document, ui: Ui) -> Element
 }
 
 /// One line per edit of an edit-cells step: column, row and new value.
-fn edit_lines<'a>(edits: &CellEdits, ui: Ui) -> Element<'a, Message> {
+fn edit_lines<'a>(edits: &[Cell], ui: Ui) -> Element<'a, Message> {
     let t = ui.tokens;
     let line = |label: String| {
         text(label)
@@ -180,13 +189,14 @@ fn edit_lines<'a>(edits: &CellEdits, ui: Ui) -> Element<'a, Message> {
     let mut lines: Vec<Element<'a, Message>> = edits
         .iter()
         .take(LISTED_EDITS)
-        .map(|(column, row, value)| {
+        .map(|cell| {
+            let value = cell.value.as_deref().unwrap_or("null");
             line(tr_with(
                 "ST_STEPS_EDIT_LINE",
                 &[
-                    ("column", &column),
-                    ("n", &(row + 1)),
-                    ("value", &abbreviate(&value_text(value), 40)),
+                    ("column", &cell.column),
+                    ("n", &(cell.row + 1)),
+                    ("value", &abbreviate(value, 40)),
                 ],
             ))
         })
@@ -198,13 +208,4 @@ fn edit_lines<'a>(edits: &CellEdits, ui: Ui) -> Element<'a, Message> {
         )));
     }
     column(lines).spacing(2).padding([2, 30]).into()
-}
-
-/// A one-value array as cell text ("null" for null).
-fn value_text(value: &veta_core::arrow::array::ArrayRef) -> String {
-    veta_core::arrow::record_batch::RecordBatch::try_from_iter([("value", value.clone())])
-        .ok()
-        .and_then(|batch| veta_core::display::format_batch(&batch).ok())
-        .and_then(|cells| cells.into_iter().next()?.into_iter().next()?)
-        .unwrap_or_else(|| "null".into())
 }

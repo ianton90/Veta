@@ -78,7 +78,7 @@ impl App {
             .filter(|_| visible)
             .and_then(|id| {
                 let doc = self.workbook.get(id)?;
-                (doc.status() == &Status::Ready).then(|| (id, doc.revision()))
+                doc.status().is_ready().then(|| (id, doc.revision()))
             })
             .map(|(id, revision)| {
                 let missing: Vec<String> = self
@@ -107,7 +107,7 @@ impl App {
         let Some(job) = self
             .workbook
             .get(id)
-            .and_then(|d| d.stats_job(columns.clone()).ok())
+            .and_then(|d| veta_core::stats::StatsJob::new(d.reader(), columns.clone()).ok())
             .map(|job| job.with_options(veta_core::stats::StatsOptions::ALL))
         else {
             return Task::none();
@@ -152,13 +152,8 @@ impl App {
             .into_iter()
             .map(|c| {
                 let full = self.stats.cache.get(&(id, revision, c.clone())).cloned();
-                match full {
-                    Some(stats) => (c, Some(stats), false),
-                    None => {
-                        let quick = doc.quick_stats(&c);
-                        (c, quick, true)
-                    }
-                }
+                let pending = full.is_none();
+                (c, full, pending)
             })
             .collect();
         let progress = self

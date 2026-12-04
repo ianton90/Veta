@@ -183,7 +183,7 @@ impl Expr {
 
     /// The type of its values over `schema`, checking that every operation
     /// gets the types it needs.
-    pub(crate) fn data_type(&self, schema: &Schema) -> Result<DataType> {
+    pub fn data_type(&self, schema: &Schema) -> Result<DataType> {
         match &self.0 {
             Kind::Column(name) => Ok(schema
                 .field_with_name(name)

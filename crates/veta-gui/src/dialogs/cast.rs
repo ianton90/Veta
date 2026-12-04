@@ -363,11 +363,17 @@ impl CastDialog {
 }
 
 impl StepDialog for CastDialog {
-    fn update(&mut self, message: StepMessage) -> Option<Step> {
+    fn update(&mut self, message: StepMessage) -> Option<Vec<Op>> {
         let StepMessage::Cast(message) = message else {
             return None;
         };
-        CastDialog::update(self, message).map(Step::Cast)
+        CastDialog::update(self, message).map(|c| {
+            vec![Op::Cast {
+                column: c.column,
+                to: c.to,
+                options: c.options,
+            }]
+        })
     }
 
     fn cancels(&self, message: &StepMessage) -> bool {

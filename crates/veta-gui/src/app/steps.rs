@@ -7,92 +7,137 @@ type StepEditor = Box<dyn FnOnce(&mut App, DocumentId, usize) -> Task<Message>>;
 
 /// How to open the settings dialog of a step, for the kinds that have one.
 /// Every kind is listed, so a new one must be decided on here.
-fn step_editor(step: &Step) -> Option<StepEditor> {
-    let editor: StepEditor = match step {
-        Step::AddColumn {
+fn step_editor(step: &Op) -> Option<StepEditor> {
+    use veta_core::transforms::cast::Cast;
+    use veta_core::transforms::split::{Merge, Split};
+    use veta_core::transforms::text::Replace;
+    let editor: StepEditor = match step.clone() {
+        Op::InsertColumn {
             name,
             data_type,
-            at: column,
+            at,
         } => {
-            let dialog = ColumnDialog::add(*column)
-                .with_name(name)
-                .with_type(data_type);
-            Box::new(move |app, id, at| app.open_column_dialog(id, dialog, Some(at)))
+            let dialog = ColumnDialog::add(at).with_name(&name).with_type(&data_type);
+            Box::new(move |app, id, i| app.open_column_dialog(id, dialog, Some(i)))
         }
-        Step::RenameColumn { from, to } => {
-            let dialog = ColumnDialog::rename(from.clone()).with_name(to);
-            Box::new(move |app, id, at| app.open_column_dialog(id, dialog, Some(at)))
+        Op::Rename { names } if names.len() == 1 => {
+            let (from, to) = names[0].clone();
+            let dialog = ColumnDialog::rename(from).with_name(&to);
+            Box::new(move |app, id, i| app.open_column_dialog(id, dialog, Some(i)))
         }
-        Step::AddField {
+        Op::AddField {
             column,
             path,
             name,
             data_type,
         } => {
-            let dialog = ColumnDialog::add_field(column.clone(), path.clone())
-                .with_name(name)
-                .with_type(data_type);
-            Box::new(move |app, id, at| app.open_column_dialog(id, dialog, Some(at)))
+            let dialog = ColumnDialog::add_field(column, path)
+                .with_name(&name)
+                .with_type(&data_type);
+            Box::new(move |app, id, i| app.open_column_dialog(id, dialog, Some(i)))
         }
-        Step::Filter(f) => {
-            let f = f.clone();
-            Box::new(move |app, id, at| app.open_filter_dialog(id, Some((at, f))))
+        Op::Filter { condition } => {
+            Box::new(move |app, id, i| app.open_filter_dialog(id, Some((i, condition))))
         }
-        Step::Sort(s) => {
-            let s = s.clone();
-            Box::new(move |app, id, at| app.open_sort_dialog(id, Some((at, s))))
+        Op::Sort { keys, nulls_first } => {
+            Box::new(move |app, id, i| app.open_sort_dialog(id, Some((i, keys, nulls_first))))
         }
-        Step::Cast(c) => {
-            let c = c.clone();
-            Box::new(move |app, id, at| app.open_cast_dialog(id, Some((at, c))))
+        Op::Cast {
+            column,
+            to,
+            options,
+        } => {
+            let cast = Cast {
+                column,
+                to,
+                options,
+            };
+            Box::new(move |app, id, i| app.open_cast_dialog(id, Some((i, cast))))
         }
-        Step::Replace(r) => {
-            let r = r.clone();
-            Box::new(move |app, id, at| app.open_replace_dialog(id, Some((at, r))))
+        Op::Replace {
+            column,
+            find,
+            with,
+            whole_cell,
+            case_sensitive,
+        } => {
+            let replace = Replace {
+                column,
+                find,
+                with,
+                whole_cell,
+                case_sensitive,
+            };
+            Box::new(move |app, id, i| app.open_replace_dialog(id, Some((i, replace))))
         }
-        Step::FormatText { columns, op } => {
-            let (columns, op) = (columns.clone(), *op);
-            Box::new(move |app, id, at| app.open_format_dialog(id, Some((at, columns, op))))
+        Op::FormatText { columns, op } => {
+            Box::new(move |app, id, i| app.open_format_dialog(id, Some((i, columns, op))))
         }
-        Step::Split(s) => {
-            let s = s.clone();
-            Box::new(move |app, id, at| app.open_split_dialog(id, Some((at, s))))
+        Op::Split { column, by } => {
+            let split = Split { column, by };
+            Box::new(move |app, id, i| app.open_split_dialog(id, Some((i, split))))
         }
-        Step::Merge(m) => {
-            let m = m.clone();
-            Box::new(move |app, id, at| app.open_merge_dialog(id, Some((at, m))))
+        Op::MergeColumns {
+            columns,
+            separator,
+            name,
+        } => {
+            let merge = Merge {
+                columns,
+                separator,
+                name,
+            };
+            Box::new(move |app, id, i| app.open_merge_dialog(id, Some((i, merge))))
         }
-        Step::CustomColumn(c) => {
-            let c = c.clone();
-            Box::new(move |app, id, at| app.open_custom_dialog(id, Some((at, c)), String::new()))
+        Op::ApplyFormula {
+            name,
+            formula,
+            invalid,
+        } => {
+            let step = (name, formula, invalid);
+            Box::new(move |app, id, i| app.open_custom_dialog(id, Some((i, step)), String::new()))
         }
-        Step::CollectList { keys, columns } => {
-            let (keys, columns) = (keys.clone(), columns.clone());
-            Box::new(move |app, id, at| app.open_collect_dialog(id, Some((at, keys, columns))))
+        Op::Implode { keys, columns } => {
+            Box::new(move |app, id, i| app.open_collect_dialog(id, Some((i, keys, columns))))
         }
-        Step::CombineStruct { columns, name } => {
-            let step = (columns.clone(), name.clone());
-            Box::new(move |app, id, at| app.open_combine_dialog(id, Some((at, step))))
-        }
-        Step::EditCells(_)
-        | Step::InsertRows { .. }
-        | Step::DeleteRows { .. }
-        | Step::RemoveColumns { .. }
-        | Step::KeepColumns { .. }
-        | Step::MoveColumn { .. }
-        | Step::Fill(_)
-        | Step::ExpandStruct { .. }
-        | Step::ExplodeList { .. }
-        | Step::RemoveField { .. }
-        | Step::RemoveEmptyColumn { .. } => return None,
+        Op::ReadParquet { .. }
+        | Op::ReadCsv { .. }
+        | Op::ReadJson { .. }
+        | Op::Data
+        | Op::KeepColumns { .. }
+        | Op::DropColumns { .. }
+        | Op::Rename { .. }
+        | Op::MoveColumns { .. }
+        | Op::ReorderColumns { .. }
+        | Op::FillNull { .. }
+        | Op::Unnest { .. }
+        | Op::UnnestAll { .. }
+        | Op::Explode { .. }
+        | Op::RemoveField { .. }
+        | Op::Shift { .. }
+        | Op::ShiftAll { .. }
+        | Op::Reverse
+        | Op::Sample { .. }
+        | Op::InsertRows { .. }
+        | Op::KeepRows { .. }
+        | Op::DropRows { .. }
+        | Op::DropNulls { .. }
+        | Op::Unique { .. }
+        | Op::Buffer
+        | Op::Set { .. }
+        | Op::SetMetadata { .. }
+        | Op::SetWriterSettings { .. } => return None,
     };
     Some(editor)
 }
 
 /// Whether the step settings dialog exists for this kind of step.
-pub(crate) fn step_dialog_supported(step: &Step) -> bool {
+pub(crate) fn step_dialog_supported(step: &Op) -> bool {
     step_editor(step).is_some()
 }
+
+/// Numbers background jobs, to match their messages.
+static NEXT_JOB: AtomicU64 = AtomicU64::new(0);
 
 impl App {
     /// Messages about applied steps and their computation.
@@ -120,53 +165,40 @@ impl App {
                     }
                 }
             }
-            Message::ComputeProgress(id, target, key, progress) => {
+            Message::ComputeProgress(id, job, progress) => {
                 if let Some(c) = &mut self.computing
                     && c.document == id
-                    && c.target == target
-                    && c.key == key
+                    && c.job == job
                 {
                     c.progress = progress;
                 }
             }
-            Message::ComputeDone(id, target, key, result) => {
-                if self
-                    .computing
-                    .as_ref()
-                    .is_some_and(|c| c.document == id && c.target == target && c.key == key)
-                {
-                    self.computing = None;
-                }
-                if target == Target::View {
-                    if self.tab(id).is_some() {
-                        match result.map(|slot| slot.take()) {
-                            Ok(Some(computed)) => {
-                                self.grid_do(id, |grid, doc| {
-                                    grid.install_filter(computed, doc);
-                                });
-                            }
-                            Ok(None) => {}
-                            Err(e) => {
-                                self.grid_do(id, |grid, doc| grid.set_filter(None, doc));
+            Message::ComputeDone(id, job, result) => {
+                let Some(c) = self.computing.take_if(|c| c.document == id && c.job == job) else {
+                    return Task::none();
+                };
+                match c.target {
+                    Target::View => {
+                        let failure = result
+                            .err()
+                            .or_else(|| self.tab(id).and_then(|t| t.grid.filter_failure()));
+                        match failure {
+                            Some(e) => {
+                                self.clear_filter(id);
                                 let error = crate::i18n::errors::error_text(&e);
                                 self.errors
                                     .push(tr_with("ST_MSG_FILTER_FAILED", &[("error", &error)]));
                             }
+                            None => self.grid_do(id, |grid, doc| grid.filter_computed(doc)),
                         }
                     }
-                    return Task::none();
-                }
-                let Some(doc) = self.workbook.get_mut(id) else {
-                    return Task::none();
-                };
-                let changed = match result.map(|slot| slot.take()) {
-                    Ok(Some(computed)) => doc.install(computed),
-                    Ok(None) => false,
-                    Err(e) => doc.fail_compute(&key, std::sync::Arc::new(e)),
-                };
-                if changed {
-                    self.after_compute(id);
-                    self.refresh(id);
+                    Target::Document => {
+                        if let Some(doc) = self.workbook.get_mut(id) {
+                            doc.bump_revision();
+                        }
+                        self.after_compute(id);
+                        self.refresh(id);
+                    }
                 }
             }
             Message::CancelCompute => {
@@ -175,11 +207,10 @@ impl App {
                     if c.target == Target::View {
                         self.clear_filter(c.document);
                     } else if let Some(doc) = self.workbook.get_mut(c.document) {
-                        if !controller::undo(doc) {
-                            doc.fail_compute(
-                                &c.key,
-                                std::sync::Arc::new(veta_core::Error::Cancelled),
-                            );
+                        // Undo the change that started it, or else drop
+                        // the step.
+                        if !doc.undo() {
+                            let _ = doc.execute(Command::RemoveStep { index: c.step });
                         }
                         self.refresh(c.document);
                     }
@@ -268,7 +299,7 @@ impl App {
         let positional_after = self
             .workbook
             .get(id)
-            .is_some_and(|d| d.steps().iter().skip(from + 1).any(Step::is_positional));
+            .is_some_and(|d| d.steps().iter().skip(from + 1).any(is_positional));
         if positional_after {
             self.dialog = Some(Dialog::ConfirmStep {
                 document: id,
@@ -279,59 +310,55 @@ impl App {
         }
     }
 
-    /// Closes the step dialog and adds `step`, or replaces step `replace`
-    /// with it. A new filter becomes the temporary filter view instead. An
-    /// error adding the step is returned, and the dialog stays open.
+    /// Closes the step dialog and adds `steps`, or replaces step `replace`
+    /// with them. A new filter becomes the temporary filter view instead.
+    /// An error adding the steps is returned, and the dialog stays open.
     pub(crate) fn add_or_replace(
         &mut self,
         id: DocumentId,
         replace: Option<usize>,
-        step: Step,
+        mut steps: Vec<Op>,
     ) -> Result<(), String> {
         if let Some(index) = replace {
             self.dialog = None;
-            self.change_steps(id, index, Command::ReplaceStep { index, step });
+            if steps.len() == 1 {
+                let step = steps.remove(0);
+                self.change_steps(id, index, Command::ReplaceStep { index, step });
+            }
             return Ok(());
         }
-        let command = match step {
-            Step::Filter(filter) => {
-                self.set_view_filter(id, filter)?;
-                self.dialog = None;
-                return Ok(());
-            }
-            step => Command::AddStep(step),
-        };
-        let added_column = match &command {
-            Command::AddStep(Step::AddColumn { at, .. }) => Some(*at),
-            _ => None,
-        };
+        if let [Op::Filter { condition }] = &steps[..] {
+            self.set_view_filter(id, condition)?;
+            self.dialog = None;
+            return Ok(());
+        }
         let Some(doc) = self.workbook.get_mut(id) else {
             return Ok(());
         };
-        controller::execute(doc, command).map_err(|e| error_text(&e))?;
+        // An inserted column is selected.
+        let inserted = match &steps[..] {
+            [Op::InsertColumn { at, .. }] => Some(*at),
+            _ => None,
+        };
+        let command = match steps.len() {
+            1 => Command::AddStep(steps.remove(0)),
+            _ => Command::AppendSteps(steps),
+        };
+        doc.execute(command).map_err(|e| error_text(&e))?;
         self.dialog = None;
         self.refresh(id);
-        if let Some(at) = added_column {
+        if let Some(at) = inserted {
             self.select_columns(id, at..at + 1);
         }
         Ok(())
     }
 
-    /// Reacts to a document's pass finishing: a failed error-column check
-    /// is dropped (keeping the errors); other failures are reported.
+    /// Reacts to a document's steps running: a failure is reported.
     pub(crate) fn after_compute(&mut self, id: DocumentId) {
-        let Some(doc) = self.workbook.get_mut(id) else {
+        let Some(doc) = self.workbook.get(id) else {
             return;
         };
-        if let Some(kept) = controller::settle(doc) {
-            let values = kept.values.unwrap_or_else(|| "?".into());
-            self.errors.push(tr_with(
-                "ST_MSG_VALUES_KEPT",
-                &[("n", &values), ("column", &kept.column)],
-            ));
-            return;
-        }
-        if let Status::Broken { step, error } = doc.status().clone() {
+        if let Status::Broken { step, error } = doc.status() {
             let label = doc
                 .steps()
                 .get(step)
@@ -348,18 +375,20 @@ impl App {
         }
     }
 
-    /// Starts the next pending full pass if none is running, and stops a
-    /// running one whose result would no longer apply.
+    /// Starts the next step to run in the background if none is running,
+    /// and stops a running one whose result is no longer wanted.
     pub(crate) fn schedule_compute(&mut self) -> Task<Message> {
         if let Some(c) = &self.computing {
-            let current = match c.target {
+            let wanted = match c.target {
                 Target::Document => self
                     .workbook
                     .get(c.document)
-                    .and_then(Document::compute_key),
-                Target::View => self.tab(c.document).and_then(|t| t.grid.filter_key()),
+                    .is_some_and(|d| d.wants(&c.frame, c.step)),
+                Target::View => self
+                    .tab(c.document)
+                    .is_some_and(|t| t.grid.filter_wants(&c.frame)),
             };
-            if current.as_ref() != Some(&c.key) {
+            if !wanted {
                 c.cancel.store(true, Ordering::Relaxed);
                 self.computing = None;
             }
@@ -374,8 +403,7 @@ impl App {
             if let Some(job) = self.workbook.get(id).and_then(Document::compute_job) {
                 return self.start_compute(id, Target::Document, job);
             }
-            let view = self.tab(id);
-            if let Some(job) = view.and_then(|t| t.grid.filter_job()) {
+            if let Some(job) = self.tab(id).and_then(|t| t.grid.filter_job()) {
                 return self.start_compute(id, Target::View, job);
             }
         }
@@ -383,34 +411,34 @@ impl App {
     }
 
     fn start_compute(&mut self, id: DocumentId, target: Target, job: ComputeJob) -> Task<Message> {
-        let key = job.key().to_vec();
+        let number = NEXT_JOB.fetch_add(1, Ordering::Relaxed);
         let cancel = Arc::new(AtomicBool::new(false));
         self.computing = Some(Computing {
             document: id,
             target,
-            key: key.clone(),
-            step: job.step(),
+            job: number,
+            frame: job.frame.clone(),
+            step: job.step,
             progress: 0.0,
             cancel: cancel.clone(),
         });
+        // Tests run the job themselves (`finish_job`), so a step doesn't
+        // finish behind their back.
+        if cfg!(test) {
+            return Task::none();
+        }
         let (sender, receiver) = iced::futures::channel::mpsc::unbounded();
         std::thread::spawn(move || {
             let mut reported = 0.0;
             let result = job.run(&mut |progress| {
                 if progress - reported >= 0.01 {
                     reported = progress;
-                    let _ = sender.unbounded_send(Message::ComputeProgress(
-                        id,
-                        target,
-                        key.clone(),
-                        progress,
-                    ));
+                    let _ = sender.unbounded_send(Message::ComputeProgress(id, number, progress));
                 }
                 !cancel.load(Ordering::Relaxed)
             });
             if !cancel.load(Ordering::Relaxed) {
-                let result = result.map(Slot::new);
-                let _ = sender.unbounded_send(Message::ComputeDone(id, target, key, result));
+                let _ = sender.unbounded_send(Message::ComputeDone(id, number, result));
             }
         });
         Task::run(receiver, |message| message)

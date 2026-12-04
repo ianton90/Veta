@@ -5,6 +5,7 @@
 //! CSV import / export and confirmations. This file holds the widgets they
 //! share and the StepDialog trait.
 
+use crate::document::{Command, Condition, Filter, FilterOp};
 use crate::fonts::{checkbox, pick_list, text, text_input};
 use crate::i18n::errors::error_text;
 use crate::i18n::model::Labeled;
@@ -20,14 +21,14 @@ use veta_core::convert::{
 use veta_core::display::type_name;
 use veta_core::io::ARROW_SCHEMA_KEY;
 use veta_core::model::KeyValue;
-use veta_core::steps::{
-    Cast, CastOptions, CastPreview, Condition, Filter, FilterOp, OnError, Replace, Sort, SortKey,
-    TextOp,
-};
-use veta_core::steps::{CustomColumn, Merge, Split, SplitBy, Step, count_parts};
+use veta_core::recipe::Op;
+use veta_core::transforms::cast::{Cast, CastOptions, CastPreview, OnError};
+use veta_core::transforms::split::{Merge, Split, count_parts};
+use veta_core::transforms::text::Replace;
 use veta_core::values::is_text;
 use veta_core::{
-    ColumnSettings, Command, Compression, Encoding, FormatVersion, StatisticsLevel, WriterSettings,
+    ColumnSettings, Compression, Encoding, FormatVersion, Invalid, Order, SplitBy, StatisticsLevel,
+    TextOp, WriterSettings,
 };
 
 use crate::settings::theme::Tokens;
@@ -74,10 +75,11 @@ pub use writer::*;
 
 /// A dialog that adds a step, or edits an existing one. The app keeps it as
 /// `Dialog::Step` and sends it [`StepMessage`]s; whatever the dialog, the
-/// step it returns is added (or replaces the edited one) the same way.
+/// steps it returns are added (or replace the edited one) the same way.
 pub trait StepDialog: std::fmt::Debug {
-    /// Handles `message`; returns the step once the user submits.
-    fn update(&mut self, message: StepMessage) -> Option<Step>;
+    /// Handles `message`; returns the steps once the user submits (one when
+    /// editing a step).
+    fn update(&mut self, message: StepMessage) -> Option<Vec<Op>>;
     /// Whether `message` is this dialog's Cancel button.
     fn cancels(&self, message: &StepMessage) -> bool;
     fn view(&self, tokens: Tokens) -> Element<'_, StepMessage>;
@@ -105,6 +107,11 @@ pub enum StepMessage {
     Combine(CombineMessage),
     Collect(CollectMessage),
     Custom(CustomMessage),
+}
+
+/// `text` as a formula's text literal (`"a ""b"""`).
+pub(crate) fn formula_text(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\"\""))
 }
 
 pub(crate) fn card<'a, Message: 'a>(

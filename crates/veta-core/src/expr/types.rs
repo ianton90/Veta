@@ -54,6 +54,18 @@ pub(super) fn common(a: &DataType, b: &DataType) -> Option<DataType> {
     })
 }
 
+/// The type `a` and `b` are compared as: their common type, or a date,
+/// time or true/false type when the other is text, read as that type
+/// (`[day] = "2024-01-31"`).
+pub(super) fn compared(a: &DataType, b: &DataType) -> Option<DataType> {
+    common(a, b).or_else(|| match (a, b) {
+        (t, u) | (u, t) if is_text(u) && (t.is_temporal() || *t == DataType::Boolean) => {
+            Some(t.clone())
+        }
+        _ => None,
+    })
+}
+
 /// The type values of type `t` compute as.
 pub(super) fn computed(t: &DataType) -> DataType {
     match t {

@@ -192,11 +192,16 @@ impl SplitDialog {
 }
 
 impl StepDialog for SplitDialog {
-    fn update(&mut self, message: StepMessage) -> Option<Step> {
+    fn update(&mut self, message: StepMessage) -> Option<Vec<Op>> {
         let StepMessage::Split(message) = message else {
             return None;
         };
-        SplitDialog::update(self, message).map(Step::Split)
+        SplitDialog::update(self, message).map(|s| {
+            vec![Op::Split {
+                column: s.column,
+                by: s.by,
+            }]
+        })
     }
 
     fn cancels(&self, message: &StepMessage) -> bool {

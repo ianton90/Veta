@@ -84,3 +84,20 @@ fn collect_runs_pending_steps() {
     assert!(!frame.is_lazy());
     assert_eq!(ids(&frame, "next"), [9_999, 10_000]);
 }
+
+#[test]
+fn formula_of_no_columns_after_a_sort() {
+    let dir = TempDir::new();
+    let path = dir.path().join("large.parquet");
+    fixtures::large(&path, 5, 5);
+    let sorted = read_parquet(&path, true)
+        .unwrap()
+        .sort([("id", veta_core::Order::Desc)], false)
+        .unwrap();
+    sorted.run_pending_steps().unwrap();
+    let numbered = sorted
+        .apply_formula("n", veta_core::expr::math::row(), Invalid::Nan)
+        .unwrap();
+    assert_eq!(ids(&numbered, "n"), [1, 2, 3, 4, 5]);
+    assert_eq!(ids(&numbered, "id"), [4, 3, 2, 1, 0]);
+}

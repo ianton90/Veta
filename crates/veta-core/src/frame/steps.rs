@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use super::DataFrame;
 use crate::error::{Error, Result, invalid};
-use crate::plan::{Effect, Node, Step};
+use crate::plan::{Node, Step};
 use crate::recipe::Op;
 
 impl DataFrame {
@@ -24,6 +24,23 @@ impl DataFrame {
             .filter_map(|n| n.step())
             .map(|s| s.op())
             .collect()
+    }
+
+    /// The frame as it was after step `step` (counted from 0, the first
+    /// source): its output, without the steps after it or history.
+    pub fn at_step(&self, step: usize) -> Result<Self> {
+        let chain = self.chain_through(step)?;
+        Ok(Self {
+            node: chain[step].clone(),
+            history: None,
+            ..self.clone()
+        })
+    }
+
+    /// Whether `other` has the same steps on the same data: this frame, or
+    /// one with no change since (a mode or history switched).
+    pub fn is_same(&self, other: &DataFrame) -> bool {
+        Arc::ptr_eq(&self.node, &other.node)
     }
 
     /// Without step `step` (counted from 0, the first source).
@@ -99,16 +116,20 @@ impl DataFrame {
         }
     }
 
-    /// The first step that doesn't fit its input, with its error.
+    /// The first step that doesn't fit its input or failed when it ran,
+    /// with its error.
     pub fn broken_step(&self) -> Option<(usize, Error)> {
         self.node
             .chain()
             .iter()
             .enumerate()
-            .find_map(|(i, node)| match node.effect() {
-                Effect::Broken(error) => Some((i, error.clone())),
-                _ => None,
-            })
+            .find_map(|(i, node)| node.failure().map(|e| (i, e.clone())))
+    }
+
+    /// The first step of a lazy frame that needs its whole input and
+    /// hasn't run yet (see [`Self::run_pending_steps`]).
+    pub fn pending_step(&self) -> Option<usize> {
+        self.node.chain().iter().position(|n| n.pending())
     }
 
     /// An error if a step is broken: it must be fixed or removed before

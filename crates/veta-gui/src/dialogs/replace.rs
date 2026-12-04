@@ -124,11 +124,19 @@ impl ReplaceDialog {
 }
 
 impl StepDialog for ReplaceDialog {
-    fn update(&mut self, message: StepMessage) -> Option<Step> {
+    fn update(&mut self, message: StepMessage) -> Option<Vec<Op>> {
         let StepMessage::Replace(message) = message else {
             return None;
         };
-        ReplaceDialog::update(self, message).map(Step::Replace)
+        ReplaceDialog::update(self, message).map(|r| {
+            vec![Op::Replace {
+                column: r.column,
+                find: r.find,
+                with: r.with,
+                whole_cell: r.whole_cell,
+                case_sensitive: r.case_sensitive,
+            }]
+        })
     }
 
     fn cancels(&self, message: &StepMessage) -> bool {

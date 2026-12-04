@@ -1,16 +1,20 @@
-//! Add a column computed from an expression.
+//! Add a column computed from a formula.
 
 use super::*;
 use iced::widget::column;
 
-/// Add a column computed from an expression.
+/// Add a column computed from a formula (or replace the column of its
+/// name).
 #[derive(Debug, Clone)]
 pub struct CustomDialog {
     /// The input of the new column's step.
     schema: SchemaRef,
     name: String,
     expression: String,
-    at: usize,
+    /// What values it can't compute become; kept from an edited step.
+    invalid: Invalid,
+    /// Where a new column goes (otherwise at the end).
+    at: Option<usize>,
     /// Type of the expression, or why it is invalid.
     check: Result<String, String>,
     error: Option<String>,
@@ -28,12 +32,14 @@ pub enum CustomMessage {
 pub const EXPRESSION_ID: iced::widget::Id = iced::widget::Id::new("expression");
 
 impl CustomDialog {
-    pub fn new(schema: SchemaRef, custom: CustomColumn) -> Self {
+    /// A dialog for column `name` computed from `formula`.
+    pub fn new(schema: SchemaRef, name: String, formula: String, invalid: Invalid) -> Self {
         let mut dialog = Self {
             schema,
-            name: custom.name,
-            expression: custom.expression,
-            at: custom.at,
+            name,
+            expression: formula,
+            invalid,
+            at: None,
             check: Ok(String::new()),
             error: None,
         };
@@ -41,11 +47,17 @@ impl CustomDialog {
         dialog
     }
 
-    fn custom(&self) -> CustomColumn {
-        CustomColumn {
+    /// Puts a new column at `at`.
+    pub fn with_at(mut self, at: usize) -> Self {
+        self.at = Some(at);
+        self
+    }
+
+    fn step(&self) -> Op {
+        Op::ApplyFormula {
             name: self.name.trim().to_owned(),
-            expression: self.expression.clone(),
-            at: self.at,
+            formula: self.expression.clone(),
+            invalid: self.invalid,
         }
     }
 
@@ -53,8 +65,8 @@ impl CustomDialog {
         self.check = if self.expression.trim().is_empty() {
             Err(String::new())
         } else {
-            self.custom()
-                .data_type(&self.schema)
+            veta_core::expr::parse(&self.expression, &self.schema)
+                .and_then(|e| e.data_type(&self.schema))
                 .map(|t| type_name(&t))
                 .map_err(|e| error_text(&e))
         };
@@ -64,7 +76,7 @@ impl CustomDialog {
         self.error = Some(error);
     }
 
-    pub fn update(&mut self, message: CustomMessage) -> Option<CustomColumn> {
+    pub fn update(&mut self, message: CustomMessage) -> Option<Op> {
         self.error = None;
         match message {
             CustomMessage::Name(n) => self.name = n,
@@ -73,7 +85,7 @@ impl CustomDialog {
                 self.recheck();
             }
             CustomMessage::Cancel => {}
-            CustomMessage::Apply => return Some(self.custom()),
+            CustomMessage::Apply => return Some(self.step()),
         }
         None
     }
@@ -90,13 +102,7 @@ impl CustomDialog {
             .schema
             .fields()
             .iter()
-            .map(|f| {
-                if f.name().chars().all(|c| c.is_alphanumeric() || c == '_') {
-                    f.name().clone()
-                } else {
-                    format!("[{}]", f.name())
-                }
-            })
+            .map(|f| format!("[{}]", f.name()))
             .collect();
         let mut body = column![
             text(tr("ST_DLG_CUSTOM_TITLE")).size(20),
@@ -143,11 +149,23 @@ impl CustomDialog {
 }
 
 impl StepDialog for CustomDialog {
-    fn update(&mut self, message: StepMessage) -> Option<Step> {
+    fn update(&mut self, message: StepMessage) -> Option<Vec<Op>> {
         let StepMessage::Custom(message) = message else {
             return None;
         };
-        CustomDialog::update(self, message).map(Step::CustomColumn)
+        let step = CustomDialog::update(self, message)?;
+        let mut steps = vec![step];
+        let name = self.name.trim();
+        if let Some(at) = self.at
+            && self.schema.index_of(name).is_err()
+            && at < self.schema.fields().len()
+        {
+            steps.push(Op::MoveColumns {
+                columns: veta_core::Columns::Names(vec![name.to_owned()]),
+                at,
+            });
+        }
+        Some(steps)
     }
 
     fn cancels(&self, message: &StepMessage) -> bool {

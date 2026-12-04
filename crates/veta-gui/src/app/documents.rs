@@ -223,9 +223,10 @@ impl App {
         match doc.save_job(target) {
             Ok(job) => {
                 self.saving = Some(id);
-                Task::perform(blocking(move || job.run().map(Slot::new)), move |result| {
-                    Message::Saved(id, result)
-                })
+                Task::perform(
+                    blocking(move || job.run(&mut |_| true).map(Slot::new)),
+                    move |result| Message::Saved(id, result),
+                )
             }
             Err(e) => {
                 self.errors
@@ -239,7 +240,6 @@ impl App {
     /// focused instead.
     pub(crate) fn open(&mut self, files: Vec<PathBuf>) -> Task<Message> {
         let mut tasks = Vec::new();
-        let options = OpenOptions::default();
         for path in files {
             if let Some(id) = self.find_open(&path) {
                 self.active = Some(id);
@@ -259,22 +259,25 @@ impl App {
             }
             self.opening.push(path.clone());
             let worker_path = path.clone();
-            let budget = options.memory_budget;
             if format == Some(veta_core::convert::ImportFormat::Json) {
                 let label = tr_with("ST_MSG_IMPORTING", &[("name", &file_label(&path))]);
                 tasks.push(self.start_transfer(
                     Some(path.clone()),
                     label,
-                    move |progress| {
-                        veta_core::convert::import_json(&worker_path, budget, progress)
-                            .map(Loaded::new)
+                    move |report| {
+                        import(&worker_path, report, |p| {
+                            veta_core::DataFrame::new()
+                                .with_progress(p)
+                                .read_json(&worker_path)
+                        })
+                        .map(|(doc, _)| Loaded::new(doc))
                     },
                     move |result| Message::Opened(path.clone(), result),
                 ));
                 continue;
             }
             tasks.push(Task::perform(
-                blocking(move || Document::open(worker_path, options).map(Loaded::new)),
+                blocking(move || Document::open(&worker_path).map(Loaded::new)),
                 move |result| Message::Opened(path.clone(), result),
             ));
         }
@@ -332,4 +335,17 @@ impl App {
                 .map(|t| t.id);
         }
     }
+}
+
+/// Reads a file into a new document with `read` (given progress), on this
+/// thread; `report` gets the progress and cancels when it returns `false`.
+/// Also returns what the import found.
+pub(crate) fn import(
+    path: &Path,
+    report: &mut dyn FnMut(f32) -> bool,
+    read: impl FnOnce(&veta_core::Progress) -> veta_core::Result<veta_core::DataFrame> + Send,
+) -> veta_core::Result<(Document, ImportReport)> {
+    let frame = crate::document::run_with_progress(read, report)?;
+    let found = frame.import_report().unwrap_or_default();
+    Ok((Document::imported(path, frame), found))
 }

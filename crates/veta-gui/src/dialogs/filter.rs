@@ -6,22 +6,14 @@ use iced::widget::column;
 /// Id of the first condition's value field, focused when the dialog opens.
 pub const FILTER_VALUE_ID: iced::widget::Id = iced::widget::Id::new("filter-value");
 
-/// Operators that apply to nested (struct, list, map) columns: equality on
-/// the JSON value, text tests on its JSON text, and null tests.
-const NESTED_OPS: [FilterOp; 8] = [
-    FilterOp::Equals,
-    FilterOp::NotEquals,
-    FilterOp::Contains,
-    FilterOp::NotContains,
-    FilterOp::StartsWith,
-    FilterOp::EndsWith,
-    FilterOp::IsNull,
-    FilterOp::IsNotNull,
-];
+/// Operators that apply to nested (struct, list, map) columns.
+const NESTED_OPS: [FilterOp; 2] = [FilterOp::IsNull, FilterOp::IsNotNull];
 
 /// Keep rows that match conditions (Power Query's "Filter Rows").
 #[derive(Debug, Clone, PartialEq)]
 pub struct FilterDialog {
+    /// The columns, to write the formula with.
+    schema: SchemaRef,
     columns: Vec<String>,
     /// Columns with nested types.
     nested: Vec<String>,
@@ -63,11 +55,13 @@ pub enum FilterMessage {
 
 impl FilterDialog {
     /// A dialog with one condition on `column` (or the first column).
-    pub fn new(columns: Vec<String>, column: Option<String>) -> Self {
+    pub fn new(schema: SchemaRef, column: Option<String>) -> Self {
+        let columns: Vec<String> = schema.fields().iter().map(|f| f.name().clone()).collect();
         let column = column
             .or_else(|| columns.first().cloned())
             .unwrap_or_default();
         Self {
+            schema,
             columns,
             nested: Vec::new(),
             conditions: vec![Condition {
@@ -83,8 +77,10 @@ impl FilterDialog {
     }
 
     /// A dialog editing an existing filter.
-    pub fn edit(columns: Vec<String>, filter: &Filter) -> Self {
+    pub fn edit(schema: SchemaRef, filter: &Filter) -> Self {
+        let columns: Vec<String> = schema.fields().iter().map(|f| f.name().clone()).collect();
         Self {
+            schema,
             columns,
             nested: Vec::new(),
             conditions: filter.conditions.clone(),
@@ -112,6 +108,13 @@ impl FilterDialog {
         self.error = Some(error);
     }
 
+    /// The filter as a step.
+    pub fn step(&self, filter: &Filter) -> Op {
+        Op::Filter {
+            condition: filter.formula(&self.schema),
+        }
+    }
+
     /// Handles a message. Returns the filter to apply on submit.
     pub fn update(&mut self, message: FilterMessage) -> Option<Filter> {
         self.error = None;
@@ -121,7 +124,7 @@ impl FilterDialog {
                 self.edit_condition(i, |c| {
                     c.column = column;
                     if nested && !NESTED_OPS.contains(&c.op) {
-                        c.op = FilterOp::Equals;
+                        c.op = FilterOp::IsNotNull;
                     }
                 });
             }
@@ -132,7 +135,7 @@ impl FilterDialog {
             }
             FilterMessage::Add => {
                 let column = self.conditions.last().map(|c| c.column.clone());
-                let first = Self::new(self.columns.clone(), column).conditions;
+                let first = Self::new(self.schema.clone(), column).conditions;
                 self.conditions.extend(first);
             }
             FilterMessage::Remove(i) => {
@@ -163,11 +166,7 @@ impl FilterDialog {
         let mut list = column![].spacing(8);
         for (i, c) in self.conditions.iter().enumerate() {
             let nested = self.is_nested(&c.column);
-            let placeholder = tr(if nested {
-                "ST_DLG_FILTER_JSON_VALUE"
-            } else {
-                "ST_DLG_FILTER_VALUE"
-            });
+            let placeholder = tr("ST_DLG_FILTER_VALUE");
             let mut value = text_input(&placeholder, &c.value).width(Length::Fill);
             if i == 0 {
                 value = value.id(FILTER_VALUE_ID);
@@ -238,11 +237,11 @@ impl FilterDialog {
 }
 
 impl StepDialog for FilterDialog {
-    fn update(&mut self, message: StepMessage) -> Option<Step> {
+    fn update(&mut self, message: StepMessage) -> Option<Vec<Op>> {
         let StepMessage::Filter(message) = message else {
             return None;
         };
-        FilterDialog::update(self, message).map(Step::Filter)
+        FilterDialog::update(self, message).map(|f| vec![self.step(&f)])
     }
 
     fn cancels(&self, message: &StepMessage) -> bool {

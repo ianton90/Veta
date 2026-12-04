@@ -1,6 +1,7 @@
 //! App tests: applied steps, filters, sorting and background passes.
 
 use super::*;
+use crate::document::FilterOp;
 
 #[test]
 fn applied_steps_preview_edit_and_warnings() {
@@ -293,19 +294,12 @@ fn statistics_pane_follows_selection_and_edits() {
 
     let _ = app.update(Message::Action(Action::StatisticsPane));
     assert_eq!(app.side_tab, SideTab::Stats);
-    // Quick stats from the footer while the pass runs.
+    // Nothing yet while the pass runs.
     let view = app.stats_view(id, false);
     assert_eq!(view.columns.len(), 1);
-    let (name, quick, partial) = &view.columns[0];
+    let (name, stats, partial) = &view.columns[0];
     assert_eq!(name, "id");
-    assert!(*partial);
-    let max = quick
-        .as_ref()
-        .unwrap()
-        .max
-        .as_ref()
-        .map(veta_fmt::format_stat_value);
-    assert_eq!(max.as_deref(), Some("999"));
+    assert!(*partial && stats.is_none());
     assert_eq!(app.stats.running.as_ref().unwrap().columns, ["id"]);
     finish_stats(&mut app);
     let view = app.stats_view(id, false);
@@ -403,7 +397,6 @@ fn sort_from_ribbon_and_edit_step() {
         dialogs::Direction::Descending,
     ))));
     let _ = app.update(Message::Step(StepMessage::Sort(SortMessage::Nulls(
-        0,
         dialogs::Nulls::First,
     ))));
     let _ = app.update(Message::Step(StepMessage::Sort(SortMessage::Apply)));

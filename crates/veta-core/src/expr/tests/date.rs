@@ -223,3 +223,22 @@ fn time_zones() {
         ErrorCode::FormulaBadTimezone
     );
 }
+
+#[test]
+fn compared_with_text() {
+    // Text is read as the date (or time) it is compared with.
+    assert_eq!(
+        bools(d(2024, 1, 31).equals(lit("2024-01-31")))[0],
+        Some(true)
+    );
+    assert_eq!(
+        bools(lit("2024-02-01").greater(d(2024, 1, 31)))[0],
+        Some(true)
+    );
+    assert_eq!(
+        bools(dt(2024, 1, 31, 12, 0, 0.0).less(lit("2024-01-31T13:00:00")))[0],
+        Some(true)
+    );
+    // Text that isn't a date is null.
+    assert_eq!(bools(d(2024, 1, 31).equals(lit("soon")))[0], None);
+}

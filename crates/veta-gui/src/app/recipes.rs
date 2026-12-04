@@ -1,6 +1,7 @@
 //! Recipes: saving a document's steps as JSON, and applying them.
 
 use super::*;
+use veta_core::recipe::Recipe;
 
 impl App {
     /// Recipe messages.
@@ -34,14 +35,8 @@ impl App {
                         .map(|n| n.trim_end_matches(".json").trim_end_matches(".recipe"))
                         .unwrap_or_default()
                         .to_owned();
-                    let info = veta_core::files::recipe::RecipeInfo {
-                        name,
-                        source_file: doc
-                            .path()
-                            .and_then(|p| p.file_name())
-                            .map(|n| n.to_string_lossy().into_owned()),
-                    };
-                    let result = veta_core::files::recipe::to_json(doc.steps(), &info)
+                    let result = Recipe::new(&name, doc.steps().to_vec())
+                        .to_json()
                         .map_err(|e| error_text(&e))
                         .and_then(|text| std::fs::write(&path, text).map_err(io_text));
                     if let Err(e) = result {
@@ -97,23 +92,15 @@ impl App {
     /// Adds a recipe's steps (JSON `text`) after the document's, or with
     /// `replace`, in place of them (the recipe then applies to the source).
     fn apply_recipe(&mut self, id: DocumentId, text: &str, replace: bool) {
-        let Some(doc) = self.workbook.get(id) else {
-            return;
-        };
-        let schema = if replace {
-            doc.schema_at(0).unwrap_or_else(|| doc.schema())
-        } else {
-            doc.schema()
-        };
-        match veta_core::files::recipe::from_json(text, &schema) {
-            Ok(steps) if steps.is_empty() => {
+        match Recipe::from_json(text) {
+            Ok(recipe) if recipe.steps.is_empty() => {
                 self.errors.push(tr("ST_MSG_RECIPE_EMPTY"));
             }
-            Ok(steps) => {
+            Ok(recipe) => {
                 let command = if replace {
-                    Command::ReplaceSteps { steps }
+                    Command::ReplaceSteps(recipe.steps)
                 } else {
-                    Command::AppendSteps { steps }
+                    Command::AppendSteps(recipe.steps)
                 };
                 if self.execute(id, command) {
                     self.after_compute(id);

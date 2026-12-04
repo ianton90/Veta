@@ -41,7 +41,7 @@ pub(crate) enum Message {
     SaveTo(DocumentId, Option<PathBuf>),
     Saved(
         DocumentId,
-        Result<Slot<veta_core::SaveResult>, veta_core::Error>,
+        Result<Slot<crate::document::Saved>, veta_core::Error>,
     ),
     SelectTab(DocumentId),
     CloseTab(DocumentId),
@@ -62,15 +62,11 @@ pub(crate) enum Message {
     /// For the open step dialog (see [`StepDialog`]).
     Step(StepMessage),
     Rows(RowsMessage),
-    /// Progress (0–1) of the background pass with this key.
-    ComputeProgress(DocumentId, Target, Vec<u64>, f32),
-    /// The background pass with this key finished.
-    ComputeDone(
-        DocumentId,
-        Target,
-        Vec<u64>,
-        Result<Slot<Computed>, veta_core::Error>,
-    ),
+    /// Progress (0–1) of background job `u64`.
+    ComputeProgress(DocumentId, u64, f32),
+    /// Background job `u64` finished (what it computed is kept by the
+    /// frame).
+    ComputeDone(DocumentId, u64, Result<(), veta_core::Error>),
     /// Stop the background pass and undo the change that started it.
     CancelCompute,
     SideTab(SideTab),

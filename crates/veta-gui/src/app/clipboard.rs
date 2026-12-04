@@ -77,14 +77,20 @@ impl App {
         let text = match &selection {
             Selection::None => return Task::none(),
             Selection::Cell(r, c) => {
-                veta_core::clipboard::copy_text(doc, *r..r + 1, *c..c + 1, false)
+                veta_core::clipboard::copy_text(&doc.reader(), *r..r + 1, *c..c + 1, false)
             }
-            Selection::Rows(rows) => {
-                veta_core::clipboard::copy_text(doc, rows.clone(), 0..doc.num_columns(), false)
-            }
-            Selection::Columns(cols) => {
-                veta_core::clipboard::copy_text(doc, 0..doc.num_rows(), cols.clone(), true)
-            }
+            Selection::Rows(rows) => veta_core::clipboard::copy_text(
+                &doc.reader(),
+                rows.clone(),
+                0..doc.num_columns(),
+                false,
+            ),
+            Selection::Columns(cols) => veta_core::clipboard::copy_text(
+                &doc.reader(),
+                0..doc.num_rows(),
+                cols.clone(),
+                true,
+            ),
         };
         let text = match text {
             Ok(text) => text,
@@ -125,7 +131,9 @@ impl App {
             .schema()
             .index_of(&item.column)
             .map_err(veta_core::Error::from)
-            .and_then(|c| veta_core::clipboard::copy_value(doc, item.row, c, &item.path()));
+            .and_then(|c| {
+                veta_core::clipboard::copy_value(&doc.reader(), item.row, c, &item.path())
+            });
         let text = match text {
             Ok(text) => text,
             Err(e) => {
@@ -175,7 +183,7 @@ impl App {
             return Task::none();
         }
         let doc = self.workbook.get(id).expect("checked above");
-        let text = match veta_core::clipboard::copy_fields(doc, rows, targets, header) {
+        let text = match veta_core::clipboard::copy_fields(&doc.reader(), rows, targets, header) {
             Ok(text) => text,
             Err(e) => {
                 self.errors
@@ -204,7 +212,7 @@ impl App {
                         .zip(names)
                         .filter_map(|((_, path), column)| {
                             let (name, parents) = path.split_last()?;
-                            Some(Command::AddStep(Step::RemoveField {
+                            Some(Command::AddStep(Op::RemoveField {
                                 column,
                                 path: parents
                                     .iter()

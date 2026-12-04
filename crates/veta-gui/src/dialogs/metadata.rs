@@ -33,6 +33,16 @@ impl std::fmt::Display for ScopeChoice {
     }
 }
 
+/// A change made in the dialog: the file's entries, or a column's.
+#[derive(Debug, Clone, PartialEq)]
+pub enum MetadataChange {
+    File(Vec<KeyValue>),
+    Column {
+        column: String,
+        entries: Vec<KeyValue>,
+    },
+}
+
 #[derive(Debug, Clone)]
 pub enum MetadataMessage {
     Scope(ScopeChoice),
@@ -95,9 +105,9 @@ impl MetadataDialog {
         &mut self.scopes[self.current].entries
     }
 
-    /// Handles a message. Returns the commands to run on apply (one per
-    /// changed scope; none if nothing changed).
-    pub fn update(&mut self, message: MetadataMessage) -> Option<Vec<Command>> {
+    /// Handles a message. Returns the changes on apply (one per changed
+    /// scope; none if nothing changed).
+    pub fn update(&mut self, message: MetadataMessage) -> Option<Vec<MetadataChange>> {
         match message {
             MetadataMessage::Scope(choice) => {
                 if choice.0 < self.scopes.len() {
@@ -148,9 +158,9 @@ impl MetadataDialog {
                                 return None;
                             }
                             entries.extend(self.arrow_schema.clone());
-                            commands.push(Command::ReplaceMetadata(entries));
+                            commands.push(MetadataChange::File(entries));
                         }
-                        Some(column) => commands.push(Command::ReplaceColumnMetadata {
+                        Some(column) => commands.push(MetadataChange::Column {
                             column: column.clone(),
                             entries,
                         }),
@@ -268,12 +278,12 @@ mod tests {
         let Some(commands) = dialog.update(MetadataMessage::Apply) else {
             panic!("expected commands");
         };
-        let [Command::ReplaceMetadata(entries), column] = &commands[..] else {
+        let [MetadataChange::File(entries), column] = &commands[..] else {
             panic!("expected two commands: {commands:?}");
         };
         assert_eq!(
             column,
-            &Command::ReplaceColumnMetadata {
+            &MetadataChange::Column {
                 column: "id".into(),
                 entries: vec![kv("unit", "km")]
             }
