@@ -8,7 +8,7 @@
 //! Arrow).
 
 use std::collections::HashSet;
-use std::ops;
+use std::ops::{self, Range};
 use std::sync::Arc;
 
 use arrow::array::{Array, ArrayRef, BooleanArray, new_null_array};
@@ -18,6 +18,7 @@ use arrow::compute::{and_kleene, not, or_kleene};
 use arrow::datatypes::DataType;
 use arrow::row::{RowConverter, SortField};
 
+use super::prune::{self, Bound, Cond, Order};
 use super::types::{booleans, cant_compare, common, is_bool, is_number, needs_bool, to};
 use super::{Eval, Expr, Function};
 use crate::display::type_name;
@@ -55,6 +56,17 @@ impl Function for Compare {
 
     fn eval(&self, args: &[ArrayRef], _at: &Eval) -> Result<ArrayRef> {
         Ok(Arc::new(compare(self.0, &args[0], &args[1])?))
+    }
+
+    fn bound(&self, args: &[Bound], rows: &[Range<usize>]) -> Option<Cond> {
+        let order = match self.0 {
+            Cmp::Equals => Order::Equals,
+            Cmp::Greater => Order::Greater,
+            Cmp::GreaterEq => Order::GreaterEq,
+            Cmp::Less => Order::Less,
+            Cmp::LessEq => Order::LessEq,
+        };
+        prune::compare(order, &args[0], &args[1], rows.len())
     }
 }
 
@@ -96,6 +108,20 @@ impl Function for Between {
         let high = compare(Cmp::LessEq, &args[0], &args[2])?;
         Ok(Arc::new(and_kleene(&low, &high)?))
     }
+
+    fn bound(&self, args: &[Bound], rows: &[Range<usize>]) -> Option<Cond> {
+        let n = rows.len();
+        let low = prune::compare(Order::GreaterEq, &args[0], &args[1], n);
+        let high = prune::compare(Order::LessEq, &args[0], &args[2], n);
+        if low.is_none() && high.is_none() {
+            return None;
+        }
+        let unknown = || Cond::unknown(n);
+        Some(
+            low.unwrap_or_else(unknown)
+                .and(high.unwrap_or_else(unknown)),
+        )
+    }
 }
 
 /// Whether `a` is one of `values`.
@@ -132,6 +158,10 @@ impl Function for IsIn {
                 .map(|i| a.is_valid(i).then(|| set.contains(&rows.row(i))))
                 .collect::<BooleanArray>(),
         ))
+    }
+
+    fn bound(&self, args: &[Bound], rows: &[Range<usize>]) -> Option<Cond> {
+        prune::is_in(&args[0], &self.values, rows.len())
     }
 }
 
@@ -190,6 +220,16 @@ impl Function for Logic {
             ),
         }))
     }
+
+    fn bound(&self, args: &[Bound], rows: &[Range<usize>]) -> Option<Cond> {
+        let n = rows.len();
+        Some(match self.0 {
+            Op::And => args[0].cond(n).and(args[1].cond(n)),
+            Op::Or => args[0].cond(n).or(args[1].cond(n)),
+            Op::Not => args[0].cond(n).not(),
+            Op::Xor => return None,
+        })
+    }
 }
 
 /// Every condition true ([`super::all`]), or any ([`super::any`]).
@@ -211,6 +251,12 @@ impl Function for Fold {
             Some(t) => Err(needs_bool(self.name(), t)),
             None => Ok(DataType::Boolean),
         }
+    }
+
+    fn bound(&self, args: &[Bound], rows: &[Range<usize>]) -> Option<Cond> {
+        let n = rows.len();
+        let conds = args.iter().map(|a| a.cond(n)).collect();
+        Some(Cond::fold(self.all, conds, n))
     }
 
     fn eval(&self, args: &[ArrayRef], at: &Eval) -> Result<ArrayRef> {

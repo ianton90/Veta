@@ -14,11 +14,13 @@ use std::sync::{Arc, Mutex};
 use arrow::compute::concat_batches;
 use arrow::datatypes::{Schema, SchemaRef};
 use arrow::record_batch::RecordBatch;
+use parquet::arrow::arrow_reader::statistics::StatisticsConverter;
 use parquet::arrow::arrow_reader::{
     ArrowReaderMetadata, ParquetRecordBatchReaderBuilder, RowSelection, RowSelector,
 };
 
 use crate::error::{Error, Result};
+use crate::expr::{ColumnStats, Groups};
 
 /// How a source holds its data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,6 +50,13 @@ pub trait DataSource: fmt::Debug + Send + Sync {
     /// schema's order), in the order given; `None` when the source can't
     /// pick rows itself (it isn't held in memory).
     fn take(&self, _rows: &[u32], _names: &[String]) -> Option<Result<RecordBatch>> {
+        None
+    }
+
+    /// The row groups of a file read as needed, with the statistics the
+    /// file keeps for the columns named in `names`; `None` for other
+    /// sources.
+    fn row_groups(&self, _names: &[String]) -> Option<Groups> {
         None
     }
 }
@@ -709,6 +718,38 @@ impl DataSource for PagedSource {
             parts.push(batch.slice(from, to - from));
         }
         Ok(concat_batches(&self.schema, &parts)?)
+    }
+
+    fn row_groups(&self, names: &[String]) -> Option<Groups> {
+        let footer = self.metadata.metadata();
+        let groups = footer.row_groups();
+        let mut start = 0;
+        let rows = groups
+            .iter()
+            .map(|g| {
+                let end = start + usize::try_from(g.num_rows()).unwrap_or(0);
+                let rows = start..end;
+                start = end;
+                rows
+            })
+            .collect();
+        let parquet = footer.file_metadata().schema_descr();
+        let columns = names
+            .iter()
+            .filter_map(|name| {
+                let stats = StatisticsConverter::try_new(name, &self.schema, parquet).ok()?;
+                Some((
+                    name.clone(),
+                    ColumnStats {
+                        min: stats.row_group_mins(groups).ok()?,
+                        max: stats.row_group_maxes(groups).ok()?,
+                        nulls: stats.row_group_null_counts(groups).ok()?,
+                        nans: stats.row_group_nan_counts(groups).ok()?,
+                    },
+                ))
+            })
+            .collect();
+        Some(Groups { rows, columns })
     }
 
     fn read_columns(&self, range: Range<usize>, names: &[String]) -> Result<RecordBatch> {

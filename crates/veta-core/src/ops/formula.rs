@@ -1,6 +1,7 @@
 //! Formula steps: a column computed from an expression, and a filter that
 //! keeps the rows where an expression holds.
 
+use std::ops::Range;
 use std::sync::{Arc, Mutex, Weak};
 
 use arrow::array::BooleanArray;
@@ -122,6 +123,27 @@ pub(crate) struct Filter {
 }
 
 impl Filter {
+    /// The rows of `input` (of `rows` rows) in row groups of its file where
+    /// the condition can't hold, by their statistics: they aren't read.
+    /// Neighbouring groups come as one range.
+    fn ruled_out(&self, input: &Node, rows: usize) -> Vec<Range<usize>> {
+        let Some(groups) = input.row_groups(&self.condition.columns()) else {
+            return Vec::new();
+        };
+        if groups.rows.last().map_or(0, |r| r.end) != rows {
+            return Vec::new();
+        }
+        let may = self.condition.may_hold(&groups);
+        let mut out: Vec<Range<usize>> = Vec::new();
+        for (group, _) in groups.rows.iter().zip(&may).filter(|(_, may)| !**may) {
+            match out.last_mut() {
+                Some(last) if last.end == group.start => last.end = group.end,
+                _ => out.push(group.clone()),
+            }
+        }
+        out
+    }
+
     /// Positions of the columns the condition reads.
     fn positions(&self, schema: &Schema) -> Result<Vec<usize>> {
         self.condition
@@ -164,17 +186,22 @@ impl Step for Filter {
             keep.extend(held(&self.condition, &batch, 0, &prepared)?.values().iter());
         } else {
             let condition = self.condition.clone();
+            let skip = self.ruled_out(input, rows);
             let progress = progress.map(|p| (p, Task::Computing));
-            let pieces =
-                input.read_parallel(Some(positions), progress, move |batches, first_row| {
-                    let mut row = first_row;
-                    let mut held_rows = Vec::new();
-                    for batch in &batches {
-                        held_rows.push(held(&condition, batch, row, &prepared)?);
-                        row += batch.num_rows();
+            let pieces = input.windows_parallel(
+                progress,
+                move |input, window| {
+                    if skip
+                        .iter()
+                        .any(|s| s.start <= window.start && window.end <= s.end)
+                    {
+                        return Ok(BooleanArray::from(vec![false; window.len()]));
                     }
-                    Ok(held_rows)
-                });
+                    let batch = input.read(window.clone(), &positions)?;
+                    held(&condition, &batch, window.start, &prepared)
+                },
+                |masks, _| Ok(masks),
+            );
             for piece in pieces {
                 for mask in piece? {
                     keep.extend(mask.values().iter());
@@ -195,4 +222,34 @@ fn held(
 ) -> Result<BooleanArray> {
     let values = condition.eval_prepared(batch, first_row, Invalid::Nan, prepared)?;
     Ok(nulls_false(booleans(&values)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use veta_testkit::{TempDir, fixtures};
+
+    use super::*;
+    use crate::expr::col;
+    use crate::sources::ReadParquet;
+
+    #[test]
+    fn rules_out_row_groups_by_statistics() {
+        let dir = TempDir::new();
+        let path = dir.path().join("large.parquet");
+        fixtures::large(&path, 300_000, 100_000);
+        let context = Context {
+            lazy: true,
+            progress: None,
+        };
+        let file = Node::empty()
+            .push(Arc::new(ReadParquet { path }), &context)
+            .unwrap();
+        let ruled_out = |condition: Expr| Filter { condition }.ruled_out(&file, 300_000);
+        assert_eq!(ruled_out(col("id").greater_eq(200_000)), vec![(0..200_000)]);
+        assert_eq!(
+            ruled_out(col("id").between(150_000, 160_000)),
+            [0..100_000, 200_000..300_000]
+        );
+        assert!(ruled_out(col("id").greater(col("value"))).is_empty());
+    }
 }

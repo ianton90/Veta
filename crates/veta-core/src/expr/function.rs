@@ -2,12 +2,14 @@
 //! evaluated with.
 
 use std::fmt;
+use std::ops::Range;
 
 use arrow::array::{Array, ArrayRef, Float64Array};
 use arrow::datatypes::DataType;
 use arrow::record_batch::RecordBatch;
 
 use super::Invalid;
+use super::prune::{Bound, Cond};
 use crate::error::{Result, invalid};
 
 /// One operation: `+`, `greater`, `fill_null`, `sqrt`…
@@ -28,6 +30,13 @@ pub(crate) trait Function: fmt::Debug + Send + Sync {
     /// value or a value per row (see [`super::Prepared`]).
     fn whole_column(&self) -> bool {
         false
+    }
+
+    /// For a condition, over row groups (`rows`) whose arguments are
+    /// `args`: where it may hold, and where it surely does (see
+    /// [`super::prune`]). `None` when it can't tell.
+    fn bound(&self, _args: &[Bound], _rows: &[Range<usize>]) -> Option<Cond> {
+        None
     }
 }
 

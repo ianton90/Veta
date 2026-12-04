@@ -1,6 +1,7 @@
 //! Nulls, conditions and types (decision 83): `is_null`, `fill_null`,
 //! `fill_nan`, `when … otherwise`, `cast`.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use arrow::array::{Array, ArrayRef, BooleanArray, new_null_array};
@@ -8,6 +9,7 @@ use arrow::compute::kernels::zip::zip;
 use arrow::compute::{can_cast_types, is_not_null, is_null};
 use arrow::datatypes::DataType;
 
+use super::prune::{self, Bound, Cond};
 use super::types::{
     booleans, common, computed, decimals, is_bool, is_decimal, is_number, needs_bool, nulls_false,
     text_of, to,
@@ -31,6 +33,10 @@ impl Function for IsNull {
 
     fn eval(&self, args: &[ArrayRef], _at: &Eval) -> Result<ArrayRef> {
         Ok(Arc::new(is_null(&args[0])?))
+    }
+
+    fn bound(&self, args: &[Bound], rows: &[Range<usize>]) -> Option<Cond> {
+        prune::is_null(&args[0], rows)
     }
 }
 

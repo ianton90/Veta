@@ -187,12 +187,20 @@ impl DataFrame {
         self.lazy
     }
 
-    /// This frame, eager, with every step run.
+    /// This frame, eager, with every step run: a lazy step's error (a
+    /// formula with [`Invalid::Fail`](crate::Invalid::Fail)) shows here.
+    /// A file read lazily stays read as needed.
     pub fn collect(&self) -> Result<Self> {
-        Ok(Self {
+        self.check_not_broken()?;
+        let frame = Self {
             lazy: false,
             ..self.clone()
-        })
+        };
+        let context = frame.context();
+        for node in self.node.chain() {
+            node.run(&context)?;
+        }
+        Ok(frame)
     }
 
     // Inspecting.

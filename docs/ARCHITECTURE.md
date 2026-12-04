@@ -82,7 +82,9 @@ veta-core/src/
                          is_in, & | ^ !), nulls.rs (is_null, fill_null,
                          fill_nan, when, cast), whole.rs (operations
                          over a whole column: computed first over the
-                         step's input, Prepared), math.rs (the math
+                         step's input, Prepared), prune.rs (which
+                         row groups a condition may hold in, from the
+                         file's statistics), math.rs (the math
                          module), stats/ (across values, totals,
                          running and ranking, distributions), norm.rs,
                          text.rs, date/ (calendar: wall clock and
@@ -540,10 +542,17 @@ The mode says when steps run, not what they are.
 
 - Eager: a step runs when it is added.
 - Lazy: steps are recorded and run on `collect`, saving, a statistic or
-  reading rows, in one streaming pass over the row groups. Only the columns
-  that are needed are read, row groups the filters rule out by their
-  statistics are skipped, and a step that needs its whole input (sort)
-  writes a temp file.
+  reading rows, reading the file as needed. Only the columns that are
+  needed are read; a step that needs its whole input (sort) writes a temp
+  file past half the memory budget. `collect` runs every pending step, so
+  a formula's error shows there.
+
+A filter on a file read as needed first asks the file's statistics (each
+row group's lowest and highest value, nulls and NaNs) which row groups its
+condition can hold in (`Function::bound`: comparisons with a value,
+`between`, `is_in`, `is_null`, `& | !`, `all`, `any`), through steps that
+keep rows in place (picking, renaming, formulas on other columns). Rows in
+the others aren't read; anything it can't tell may hold.
 
 A frame switches mode at any time; steps, history and recipes are the same
 in both.

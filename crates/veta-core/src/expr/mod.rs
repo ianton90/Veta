@@ -36,6 +36,7 @@ mod logic;
 pub mod math;
 pub mod norm;
 mod nulls;
+mod prune;
 pub mod stats;
 pub mod structs;
 pub mod text;
@@ -55,6 +56,7 @@ use crate::frame::IntoValue;
 
 pub(crate) use function::{Eval, Function};
 pub use nulls::When;
+pub(crate) use prune::{ColumnStats, Groups};
 pub(crate) use types::{booleans, nulls_false};
 pub(crate) use whole::Prepared;
 

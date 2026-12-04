@@ -14,6 +14,7 @@ use super::progress::{Progress, Task};
 use super::step::{Col, Context, Effect, FileSettings, Step};
 use super::store::Table;
 use crate::error::{Error, Result, invalid};
+use crate::expr::Groups;
 use crate::source::{DataSource, MemorySource};
 use crate::steps::compute::PASS_ROWS;
 
@@ -528,6 +529,58 @@ impl Node {
             map,
         )
     }
+
+    /// Like [`Self::read_parallel`], with each window of rows handed to
+    /// `read`, which reads what it needs of this node (or nothing).
+    pub(crate) fn windows_parallel<B: Send + 'static, T: Send + 'static>(
+        self: &Arc<Self>,
+        progress: Option<(&Progress, Task)>,
+        read: impl Fn(&Arc<Node>, Range<usize>) -> Result<B> + Send + Sync + 'static,
+        map: impl Fn(Vec<B>, usize) -> Result<T> + Send + Sync + 'static,
+    ) -> crate::parallel::Ordered<T> {
+        let node = self.clone();
+        in_pieces(
+            self.rows(),
+            progress,
+            move |window| read(&node, window),
+            map,
+        )
+    }
+
+    /// The row groups of the file the output is read from, with the
+    /// statistics of `names` (output columns): when rows are read straight
+    /// from a file through steps that keep them in place. Columns a step
+    /// makes or changes have none.
+    pub(crate) fn row_groups(&self, names: &[String]) -> Option<Groups> {
+        let input = |map: &dyn Fn(usize) -> Option<usize>| -> Option<Groups> {
+            let parent = self.parent();
+            let pairs: Vec<(String, String)> = names
+                .iter()
+                .filter_map(|name| {
+                    let from = map(self.schema.index_of(name).ok()?)?;
+                    Some((name.clone(), parent.schema.field(from).name().clone()))
+                })
+                .collect();
+            let inputs: Vec<String> = pairs.iter().map(|(_, from)| from.clone()).collect();
+            Some(parent.row_groups(&inputs)?.renamed(&pairs))
+        };
+        match self.resolved() {
+            Effect::Data(source) => source.row_groups(names),
+            Effect::Columns(map) => input(&|i| Some(map[i])),
+            Effect::Derived(map) => input(&|i| match map[i] {
+                Col::Input(j) => Some(j),
+                Col::New(_) => None,
+            }),
+            Effect::Patch(table) => {
+                let patched = table.schema();
+                input(&|i| {
+                    let name = self.schema.field(i).name();
+                    patched.index_of(name).is_err().then_some(i)
+                })
+            }
+            _ => None,
+        }
+    }
 }
 
 /// Positions of the new columns in a deriving step's output, in order.
@@ -572,13 +625,14 @@ fn derive_all(
     )
 }
 
-/// `rows` rows read by `read`, window by window, in pieces on several
+/// `rows` rows read by `read` (a batch, or what it makes of one), window
+/// by window, in pieces on several
 /// threads, handed to `map` in order with the first row of each.
-fn in_pieces<T: Send + 'static>(
+fn in_pieces<B: Send + 'static, T: Send + 'static>(
     rows: Result<usize>,
     progress: Option<(&Progress, Task)>,
-    read: impl Fn(Range<usize>) -> Result<RecordBatch> + Send + Sync + 'static,
-    map: impl Fn(Vec<RecordBatch>, usize) -> Result<T> + Send + Sync + 'static,
+    read: impl Fn(Range<usize>) -> Result<B> + Send + Sync + 'static,
+    map: impl Fn(Vec<B>, usize) -> Result<T> + Send + Sync + 'static,
 ) -> crate::parallel::Ordered<T> {
     let (rows, error) = match rows {
         Ok(rows) => (rows, None),
