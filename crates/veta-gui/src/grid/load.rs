@@ -68,6 +68,7 @@ impl GridView {
     pub fn filter_job(&self) -> Option<ComputeJob> {
         let view = self.filter.as_ref()?;
         view.frame.pending_step().map(|step| ComputeJob {
+            count: None,
             frame: view.frame.clone(),
             step,
         })

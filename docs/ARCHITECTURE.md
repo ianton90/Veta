@@ -232,7 +232,8 @@ Document
 │                               // its settings): not shown, not undone
 ├── saved: Option<DataFrame>    // the frame as last opened or saved
 ├── steps: Vec<Op>              // the steps after base, as shown
-└── revision                    // bumped when the data shown may change
+├── revision                    // bumped when the data shown may change
+└── error_check                 // a cast just added with an error column
 ```
 
 The file's metadata and writer settings are the frame's (`metadata()`,
@@ -240,7 +241,9 @@ The file's metadata and writer settings are the frame's (`metadata()`,
 input (filter, sort, fill down) leaves the document `Computing` until the
 app runs it on a worker thread (`ComputeJob`); the grid shows the output
 of the steps before it. A step that no longer fits after a change in the
-middle is `Broken`, with its error.
+middle is `Broken`, with its error. A cast just added with an error column has that
+column counted by the same kind of job: when no value failed, the cast is
+changed to fail on such values instead, in the same change (decision 102).
 
 ## Storage
 

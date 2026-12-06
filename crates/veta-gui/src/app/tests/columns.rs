@@ -367,6 +367,10 @@ fn change_type_dialog_and_edit_step() {
     assert_eq!(app.workbook.get(id).unwrap().steps().len(), 1);
     assert_eq!(schema(&app).field(1).data_type(), &DataType::Int64);
     assert_eq!(schema(&app).field(2).name(), "name errors");
+    // Some values failed: the column stays, and the user is told.
+    finish_check(&mut app, id);
+    assert_eq!(schema(&app).field(2).name(), "name errors");
+    assert_eq!(app.errors.len(), 1);
     let columns = schema(&app).fields().len();
 
     // Another column, then undone.
@@ -387,6 +391,16 @@ fn change_type_dialog_and_edit_step() {
     let _ = app.update(Message::Step(StepMessage::Cast(CastMessage::Apply)));
     assert_eq!(app.workbook.get(id).unwrap().steps().len(), 2);
     assert_eq!(schema(&app).fields().len(), columns + 1);
+    // Every value converted: the empty column goes, and the cast fails
+    // on such values instead, in the same change.
+    finish_check(&mut app, id);
+    assert_eq!(schema(&app).fields().len(), columns);
+    let doc = app.workbook.get(id).unwrap();
+    assert!(matches!(
+        &doc.steps()[1],
+        Op::Cast { options, .. } if options.on_error == veta_core::OnError::Fail
+    ));
+    assert_eq!(app.errors.len(), 1);
     let _ = app.update(Message::Action(Action::Undo));
     assert_eq!(app.workbook.get(id).unwrap().steps().len(), 1);
 

@@ -49,6 +49,11 @@ fn finish_job(app: &mut App, id: DocumentId, target: Target) {
     let job = ComputeJob {
         frame: c.frame.clone(),
         step: c.step,
+        // A count of an error column is the document's own.
+        count: match target {
+            Target::Check => app.workbook.get(id).and_then(|d| d.check_job()?.count),
+            _ => None,
+        },
     };
     let number = c.job;
     let result = job.run(&mut |_| true);
@@ -58,6 +63,11 @@ fn finish_job(app: &mut App, id: DocumentId, target: Target) {
 /// Runs the pending step of document `id` here.
 fn finish_compute(app: &mut App, id: DocumentId) {
     finish_job(app, id, Target::Document);
+}
+
+/// Runs the pending count of a new cast's error column here.
+fn finish_check(app: &mut App, id: DocumentId) {
+    finish_job(app, id, Target::Check);
 }
 
 /// Runs the pending filter of document `id`'s tab here.

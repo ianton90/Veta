@@ -21,7 +21,7 @@ use veta_core::error::{ErrorCode, Invalid};
 use veta_core::model::{FileInfo, FileMetadata};
 use veta_core::recipe::Op;
 use veta_core::source::SourceMode;
-use veta_core::{Error, Result, WriterSettings};
+use veta_core::{CastOptions, Error, OnError, Result, WriterSettings};
 
 pub(crate) use commands::{Command, is_positional};
 pub(crate) use filter::{Condition, Filter, FilterOp};
@@ -71,6 +71,16 @@ pub(crate) struct Document {
     steps: Vec<Op>,
     /// Bumped whenever the data shown may have changed.
     revision: u64,
+    /// A cast just added with an error column, whose values are counted.
+    error_check: Option<ErrorCheck>,
+}
+
+/// A cast added last with an error column: the frame after it, and the
+/// column. When no value failed, the column is dropped (decision 102).
+#[derive(Debug, Clone)]
+struct ErrorCheck {
+    frame: DataFrame,
+    column: String,
 }
 
 /// An [`Error::Invalid`] with `code`.
@@ -93,6 +103,7 @@ impl Document {
             saved: None,
             steps: Vec::new(),
             revision: 0,
+            error_check: None,
             frame,
         }
     }
@@ -377,7 +388,86 @@ impl Document {
             return None;
         };
         let frame = self.frame.at_step(self.frame_step(step)).ok()?;
-        Some(ComputeJob { frame, step })
+        Some(ComputeJob {
+            frame,
+            step,
+            count: None,
+        })
+    }
+
+    /// Counts the error column of the cast just added, if it has one, once
+    /// its steps have run ([`Self::check_job`]).
+    pub(crate) fn check_errors(&mut self) {
+        self.error_check = match self.steps.last() {
+            Some(Op::Cast {
+                column, options, ..
+            }) if options.on_error == OnError::ErrorColumn => Some(ErrorCheck {
+                frame: self.frame.clone(),
+                // As the core names it.
+                column: format!("{column} errors"),
+            }),
+            _ => None,
+        };
+    }
+
+    /// Counting the error column of the cast just added, while the
+    /// document is still as the cast left it and its steps have run.
+    pub(crate) fn check_job(&self) -> Option<ComputeJob> {
+        let check = self.error_check.as_ref()?;
+        if !self.wants_check(&check.frame) || !self.status().is_ready() {
+            return None;
+        }
+        Some(ComputeJob {
+            frame: check.frame.with_history(false),
+            step: self.steps.len().checked_sub(1)?,
+            count: Some(check.column.clone()),
+        })
+    }
+
+    /// Forgets the error column's count (it failed or was cancelled): the
+    /// column stays.
+    pub(crate) fn drop_check(&mut self) {
+        self.error_check = None;
+    }
+
+    /// Whether the count of `frame`'s error column is still wanted.
+    pub(crate) fn wants_check(&self, frame: &DataFrame) -> bool {
+        self.error_check
+            .as_ref()
+            .is_some_and(|c| c.frame.is_same(&self.frame) && frame.is_same(&c.frame))
+    }
+
+    /// Takes the count of the error column: with no values, the cast
+    /// fails on such values instead, as part of the same change (undone
+    /// with it). Returns the column and the count when it is kept.
+    pub(crate) fn settle_check(&mut self, values: u64) -> Option<(String, u64)> {
+        let check = self.error_check.take()?;
+        if !check.frame.is_same(&self.frame) {
+            return None;
+        }
+        if values > 0 {
+            return Some((check.column, values));
+        }
+        if let Some(Op::Cast {
+            column,
+            to,
+            options,
+        }) = self.steps.last().cloned()
+        {
+            let options = CastOptions {
+                on_error: OnError::Fail,
+                ..options
+            };
+            let step = Op::Cast {
+                column,
+                to,
+                options,
+            };
+            if let Ok(frame) = self.frame.undo().and_then(|f| step.apply(&f)) {
+                self.set_frame(frame);
+            }
+        }
+        None
     }
 
     /// Whether the job computing `job_frame` (through `step`) still

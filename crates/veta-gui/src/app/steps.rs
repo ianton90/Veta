@@ -202,6 +202,7 @@ impl App {
                         self.after_compute(id);
                         self.refresh(id);
                     }
+                    Target::Check => self.after_check(id, result),
                 }
             }
             Message::CancelCompute => {
@@ -209,6 +210,11 @@ impl App {
                     c.cancel.store(true, Ordering::Relaxed);
                     if c.target == Target::View {
                         self.clear_filter(c.document);
+                    } else if c.target == Target::Check {
+                        // The error column stays.
+                        if let Some(doc) = self.workbook.get_mut(c.document) {
+                            doc.drop_check();
+                        }
                     } else if let Some(doc) = self.workbook.get_mut(c.document) {
                         // Undo the change that started it, or else drop
                         // the step.
@@ -347,7 +353,11 @@ impl App {
             1 => Command::AddStep(steps.remove(0)),
             _ => Command::AppendSteps(steps),
         };
+        let added = matches!(command, Command::AddStep(_));
         doc.execute(command).map_err(|e| error_text(&e))?;
+        if added {
+            doc.check_errors();
+        }
         self.dialog = None;
         self.refresh(id);
         if let Some(at) = inserted {
@@ -378,6 +388,26 @@ impl App {
         }
     }
 
+    /// Takes the count of a new cast's error column: an empty column is
+    /// dropped (the cast then fails on such values); otherwise the user is
+    /// told how many values it keeps.
+    fn after_check(&mut self, id: DocumentId, result: veta_core::Result<Option<u64>>) {
+        let Some(doc) = self.workbook.get_mut(id) else {
+            return;
+        };
+        let Ok(Some(values)) = result else {
+            doc.drop_check();
+            return;
+        };
+        if let Some((column, values)) = doc.settle_check(values) {
+            self.errors.push(tr_with(
+                "ST_MSG_VALUES_KEPT",
+                &[("n", &values), ("column", &column)],
+            ));
+        }
+        self.refresh(id);
+    }
+
     /// Starts the next step to run in the background if none is running,
     /// and stops a running one whose result is no longer wanted.
     pub(crate) fn schedule_compute(&mut self) -> Task<Message> {
@@ -390,6 +420,10 @@ impl App {
                 Target::View => self
                     .tab(c.document)
                     .is_some_and(|t| t.grid.filter_wants(&c.frame)),
+                Target::Check => self
+                    .workbook
+                    .get(c.document)
+                    .is_some_and(|d| d.wants_check(&c.frame)),
             };
             if !wanted {
                 c.cancel.store(true, Ordering::Relaxed);
@@ -408,6 +442,9 @@ impl App {
             }
             if let Some(job) = self.tab(id).and_then(|t| t.grid.filter_job()) {
                 return self.start_compute(id, Target::View, job);
+            }
+            if let Some(job) = self.workbook.get(id).and_then(Document::check_job) {
+                return self.start_compute(id, Target::Check, job);
             }
         }
         Task::none()

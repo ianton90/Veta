@@ -66,7 +66,7 @@ pub(crate) enum Message {
     ComputeProgress(DocumentId, u64, f32),
     /// Background job `u64` finished (what it computed is kept by the
     /// frame).
-    ComputeDone(DocumentId, u64, Result<(), veta_core::Error>),
+    ComputeDone(DocumentId, u64, Result<Option<u64>, veta_core::Error>),
     /// Stop the background pass and undo the change that started it.
     CancelCompute,
     SideTab(SideTab),

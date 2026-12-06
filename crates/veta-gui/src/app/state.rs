@@ -115,6 +115,8 @@ pub(crate) enum Target {
     Document,
     /// The tab's temporary filter.
     View,
+    /// Counting a new cast's error column (dropped when empty).
+    Check,
 }
 
 #[derive(Debug, Clone, PartialEq)]

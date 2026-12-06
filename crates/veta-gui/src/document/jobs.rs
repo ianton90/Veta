@@ -42,14 +42,27 @@ pub(crate) struct ComputeJob {
     pub(crate) frame: DataFrame,
     /// The step, counted from 0 after the source.
     pub(crate) step: usize,
+    /// A column whose values to count instead (a cast's error column).
+    pub(crate) count: Option<String>,
 }
 
 impl ComputeJob {
-    /// Runs the step (and any before it still to run). Its error, if it
-    /// fails, is also kept by the step.
-    pub(crate) fn run(&self, report: &mut dyn FnMut(f32) -> bool) -> Result<()> {
+    /// Runs the step (and any before it still to run), or counts the values
+    /// of the column `count` names. A step's error, if it fails, is also
+    /// kept by the step.
+    pub(crate) fn run(&self, report: &mut dyn FnMut(f32) -> bool) -> Result<Option<u64>> {
         let frame = &self.frame;
-        run_with_progress(|p| frame.with_progress(p).run_pending_steps(), report)
+        let count = self.count.as_deref();
+        run_with_progress(
+            |p| {
+                let frame = frame.with_progress(p);
+                match count {
+                    Some(column) => frame.column(column)?.count_values().map(Some),
+                    None => frame.run_pending_steps().map(|()| None),
+                }
+            },
+            report,
+        )
     }
 }
 
