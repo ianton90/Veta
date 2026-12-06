@@ -40,6 +40,7 @@ error_codes! {
     CollectNoColumns => "there are no columns to collect into lists",
     ColumnCount => "the file has {found} columns, not {expected}",
     ColumnExists => "a column named \"{column}\" already exists",
+    CombineNoColumns => "there are no columns to combine",
     ColumnNameEmpty => "column name cannot be empty",
     ColumnNotFound => "no column named \"{column}\"",
     ColumnPosition => "column position {position} is out of range",

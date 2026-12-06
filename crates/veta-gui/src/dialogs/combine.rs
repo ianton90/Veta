@@ -8,10 +8,6 @@ use iced::widget::column;
 pub struct CombineDialog {
     columns: Vec<String>,
     name: String,
-    /// Position of the first column.
-    at: usize,
-    /// Names of the other columns.
-    taken: Vec<String>,
     error: Option<String>,
 }
 
@@ -23,13 +19,10 @@ pub enum CombineMessage {
 }
 
 impl CombineDialog {
-    /// `taken`: the names of the other columns.
-    pub fn new(columns: Vec<String>, name: String, at: usize, taken: Vec<String>) -> Self {
+    pub fn new(columns: Vec<String>, name: String) -> Self {
         Self {
             columns,
             name,
-            at,
-            taken,
             error: None,
         }
     }
@@ -38,28 +31,21 @@ impl CombineDialog {
         self.error = Some(error);
     }
 
-    /// The columns and struct name, on Apply.
-    pub fn update(&mut self, message: CombineMessage) -> Option<(Vec<String>, String)> {
+    /// The step, on Apply.
+    pub fn update(&mut self, message: CombineMessage) -> Option<Op> {
         self.error = None;
         match message {
             CombineMessage::Name(n) => self.name = n,
             CombineMessage::Cancel => {}
             CombineMessage::Apply => {
-                let name = self.name.trim().to_owned();
-                if self.taken.contains(&name) {
-                    let error = crate::document::invalid(
-                        veta_core::error::ErrorCode::ColumnExists,
-                        vec![("column", name)],
-                    );
-                    self.error = Some(error_text(&error));
-                    return None;
-                }
-                return Some((self.columns.clone(), name));
+                return Some(Op::CombineColumns {
+                    columns: self.columns.clone(),
+                    name: self.name.trim().to_owned(),
+                });
             }
         }
         None
     }
-
     pub fn view(&self, tokens: Tokens) -> Element<'_, CombineMessage> {
         let mut body = column![
             text(tr("ST_DLG_COMBINE_TITLE")).size(20),
@@ -97,8 +83,7 @@ impl StepDialog for CombineDialog {
         let StepMessage::Combine(message) = message else {
             return None;
         };
-        CombineDialog::update(self, message)
-            .map(|(columns, name)| combine_steps(&columns, &name, self.at))
+        CombineDialog::update(self, message).map(|step| vec![step])
     }
 
     fn cancels(&self, message: &StepMessage) -> bool {
@@ -118,33 +103,4 @@ impl StepDialog for CombineDialog {
     fn as_any(&self) -> &dyn std::any::Any {
         self
     }
-}
-
-/// The steps combining `columns` into struct column `name` at position
-/// `at`: a formula making the struct (fields without a `name.` prefix, so
-/// it reverses flattening), then removing the columns and moving it.
-pub fn combine_steps(columns: &[String], name: &str, at: usize) -> Vec<Op> {
-    let prefix = format!("{name}.");
-    let fields: Vec<String> = columns
-        .iter()
-        .map(|c| {
-            let field = c.strip_prefix(&prefix).unwrap_or(c);
-            format!("{}, [{c}]", formula_text(field))
-        })
-        .collect();
-    let others: Vec<String> = columns.iter().filter(|c| *c != name).cloned().collect();
-    vec![
-        Op::ApplyFormula {
-            name: name.to_owned(),
-            formula: format!("struct({})", fields.join(", ")),
-            invalid: Invalid::default(),
-        },
-        Op::DropColumns {
-            columns: veta_core::Columns::Names(others),
-        },
-        Op::MoveColumns {
-            columns: veta_core::Columns::Names(vec![name.to_owned()]),
-            at,
-        },
-    ]
 }

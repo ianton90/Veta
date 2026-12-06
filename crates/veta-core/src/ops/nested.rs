@@ -1,5 +1,5 @@
-//! Nested values: struct fields become columns, fields are added or
-//! removed, list items become rows.
+//! Nested values: struct fields become columns and columns a struct,
+//! fields are added or removed, list items become rows.
 
 use std::sync::Arc;
 
@@ -13,8 +13,43 @@ use crate::plan::store::Table;
 use crate::plan::{Context, Effect, Node, Planned, Step, Task};
 use crate::recipe::Op;
 use crate::transforms::nested::{
-    change_field, change_field_fields, expand_all, expand_levels, explode, explode_fields,
+    change_field, change_field_fields, combine, combine_fields, expand_all, expand_levels, explode,
+    explode_fields,
 };
+
+/// `columns` become the fields of struct column `name` (without a `name.`
+/// prefix), where the first of them was; they are removed.
+#[derive(Debug)]
+pub(crate) struct Combine {
+    pub(crate) columns: Vec<String>,
+    pub(crate) name: String,
+}
+
+impl ColumnOp for Combine {
+    fn op(&self) -> Result<Op> {
+        Ok(Op::CombineColumns {
+            columns: self.columns.clone(),
+            name: self.name.clone(),
+        })
+    }
+
+    fn reads(&self, _schema: &Schema) -> Vec<String> {
+        self.columns.clone()
+    }
+
+    fn fields(&self, schema: &Schema) -> Result<Vec<Field>> {
+        combine_fields(schema, &self.columns, &self.name)
+    }
+
+    fn apply(
+        &self,
+        batch: &RecordBatch,
+        schema: &Arc<Schema>,
+        _first_row: usize,
+    ) -> Result<RecordBatch> {
+        combine(batch, &self.columns, &self.name, schema)
+    }
+}
 
 /// The fields of struct `column` become columns `<column>.<field>` (and,
 /// with `all_levels`, those of structs inside it).

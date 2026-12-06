@@ -64,6 +64,42 @@ fn applied_steps_preview_edit_and_warnings() {
 }
 
 #[test]
+fn hand_written_filters_edit_as_formulas() {
+    let dir = TempDir::new();
+    let path = dir.join("m.parquet");
+    fixtures::mixed_settings(&path);
+    let mut app = app_with(&[&path]);
+    let id = app.tabs[0].id;
+    let filter = |condition: &str| Op::Filter {
+        condition: condition.into(),
+    };
+    // As a recipe would write it: the filter dialog can't show it.
+    let added = app.add_or_replace(id, None, vec![filter("[score] * 2 > 1")]);
+    assert_eq!(added, Ok(()));
+    let _ = app.schedule_compute();
+    finish_compute(&mut app, id);
+    let _ = app.update(Message::EditStep(0));
+    assert!(step_dialog::<CustomDialog>(&app).is_some());
+
+    // Not true/false: the dialog stays open.
+    let _ = app.update(Message::Step(StepMessage::Custom(
+        CustomMessage::Expression("[id] + 1".into()),
+    )));
+    let _ = app.update(Message::Step(StepMessage::Custom(CustomMessage::Apply)));
+    assert!(step_dialog::<CustomDialog>(&app).is_some());
+
+    let _ = app.update(Message::Step(StepMessage::Custom(
+        CustomMessage::Expression("[id] < 10".into()),
+    )));
+    let _ = app.update(Message::Step(StepMessage::Custom(CustomMessage::Apply)));
+    assert!(app.dialog.is_none());
+    finish_compute(&mut app, id);
+    let doc = app.workbook.get(id).unwrap();
+    assert_eq!(doc.steps(), [filter("[id] < 10")]);
+    assert_eq!(doc.num_rows(), 10);
+}
+
+#[test]
 fn filter_view_then_keep_or_remove() {
     let dir = TempDir::new();
     let path = dir.join("m.parquet");

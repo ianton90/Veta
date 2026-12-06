@@ -10,8 +10,8 @@ use crate::display::PathPart;
 use crate::error::{Result, invalid};
 use crate::expr::{Expr, Invalid};
 use crate::ops::{
-    ChangeField, Columns, Explode, FillNearest, FillValue, FormatText, Formula, InsertColumn,
-    Rename, Reorder, Shift, Unnest,
+    ChangeField, Columns, Combine, Explode, FillNearest, FillValue, FormatText, Formula,
+    InsertColumn, Rename, Reorder, Shift, Unnest,
 };
 use crate::transforms::cast::{Cast, CastOptions};
 use crate::transforms::split::{Merge, Split, SplitBy};
@@ -222,6 +222,20 @@ impl DataFrame {
                 .map(|&i| self.schema_ref().field(i).name().clone())
                 .collect(),
             separator: separator.to_owned(),
+            name: name.to_owned(),
+        })
+    }
+
+    /// `columns` become the fields of struct column `name`, where the first
+    /// of them was; they are removed. A `name.` prefix is left out of the
+    /// field names, so it undoes [`Self::unnest`].
+    pub fn combine_columns(&self, columns: impl Into<Columns>, name: &str) -> Result<Self> {
+        let columns = columns.into().positions(self.schema_ref())?;
+        self.then(Combine {
+            columns: columns
+                .iter()
+                .map(|&i| self.schema_ref().field(i).name().clone())
+                .collect(),
             name: name.to_owned(),
         })
     }

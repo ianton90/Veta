@@ -62,8 +62,8 @@ impl App {
                 Some(filter) => (Some(i), Some(filter)),
                 // Written by hand (in a recipe): edited as a formula.
                 None => {
-                    self.errors.push(tr("ST_MSG_FILTER_NOT_EDITABLE"));
-                    return Task::none();
+                    self.open_step_dialog(id, CustomDialog::filter(schema, condition), Some(i));
+                    return iced::widget::operation::focus(dialogs::EXPRESSION_ID);
                 }
             },
             None => (None, self.tab(id).and_then(|t| t.grid.filter().cloned())),

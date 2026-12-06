@@ -117,6 +117,11 @@ pub enum Op {
         separator: String,
         name: String,
     },
+    /// The columns become the fields of struct column `name`.
+    CombineColumns {
+        columns: Vec<String>,
+        name: String,
+    },
     Unnest {
         column: String,
     },
@@ -304,6 +309,7 @@ impl Op {
                 separator,
                 name,
             } => df.merge_columns(columns.clone(), separator, name),
+            Op::CombineColumns { columns, name } => df.combine_columns(columns.clone(), name),
             Op::Unnest { column } => df.unnest(column),
             Op::UnnestAll { column } => df.unnest_all(column),
             Op::Explode { column } => df.explode(column),

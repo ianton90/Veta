@@ -1,4 +1,5 @@
-//! Add a column computed from a formula.
+//! A formula: a column computed from it, or the condition of a filter
+//! step the filter dialog can't show.
 
 use super::*;
 use iced::widget::column;
@@ -15,6 +16,8 @@ pub struct CustomDialog {
     invalid: Invalid,
     /// Where a new column goes (otherwise at the end).
     at: Option<usize>,
+    /// A filter's condition, not a column: no name, true/false.
+    filter: bool,
     /// Type of the expression, or why it is invalid.
     check: Result<String, String>,
     error: Option<String>,
@@ -40,9 +43,18 @@ impl CustomDialog {
             expression: formula,
             invalid,
             at: None,
+            filter: false,
             check: Ok(String::new()),
             error: None,
         };
+        dialog.recheck();
+        dialog
+    }
+
+    /// A filter step keeping the rows where `condition` is true.
+    pub fn filter(schema: SchemaRef, condition: String) -> Self {
+        let mut dialog = Self::new(schema, String::new(), condition, Invalid::default());
+        dialog.filter = true;
         dialog.recheck();
         dialog
     }
@@ -54,6 +66,11 @@ impl CustomDialog {
     }
 
     fn step(&self) -> Op {
+        if self.filter {
+            return Op::Filter {
+                condition: self.expression.clone(),
+            };
+        }
         Op::ApplyFormula {
             name: self.name.trim().to_owned(),
             formula: self.expression.clone(),
@@ -67,8 +84,15 @@ impl CustomDialog {
         } else {
             veta_core::expr::parse(&self.expression, &self.schema)
                 .and_then(|e| e.data_type(&self.schema))
-                .map(|t| type_name(&t))
                 .map_err(|e| error_text(&e))
+                .and_then(|t| match self.filter {
+                    true if t != DataType::Boolean => Err(tr_with(
+                        "ST_DLG_FILTER_FORMULA_NOT_BOOL",
+                        &[("type", &type_name(&t))],
+                    )),
+                    true => Ok(tr("ST_DLG_FILTER_FORMULA_KEEPS")),
+                    false => Ok(tr_with("ST_DLG_CUSTOM_RESULT", &[("type", &type_name(&t))])),
+                })
         };
     }
 
@@ -85,16 +109,18 @@ impl CustomDialog {
                 self.recheck();
             }
             CustomMessage::Cancel => {}
-            CustomMessage::Apply => return Some(self.step()),
+            // The core would take a condition that isn't true/false.
+            CustomMessage::Apply => match &self.check {
+                Err(e) if self.filter && !e.is_empty() => self.error = Some(e.clone()),
+                _ => return Some(self.step()),
+            },
         }
         None
     }
 
     pub fn view(&self, tokens: Tokens) -> Element<'_, CustomMessage> {
         let status: Element<'_, CustomMessage> = match &self.check {
-            Ok(t) => text(tr_with("ST_DLG_CUSTOM_RESULT", &[("type", &t)]))
-                .color(tokens.muted_text)
-                .into(),
+            Ok(t) => text(t).color(tokens.muted_text).into(),
             Err(e) if e.is_empty() => text("").into(),
             Err(e) => text(e).style(iced::widget::text::danger).into(),
         };
@@ -104,17 +130,25 @@ impl CustomDialog {
             .iter()
             .map(|f| format!("[{}]", f.name()))
             .collect();
-        let mut body = column![
-            text(tr("ST_DLG_CUSTOM_TITLE")).size(20),
-            row![
-                text(tr("ST_DLG_COLUMN_NAME")).width(90),
-                text_input(&tr("ST_DLG_COLUMN_NAME_PLACEHOLDER"), &self.name)
-                    .id(NAME_ID)
-                    .on_input(CustomMessage::Name)
-                    .on_submit(CustomMessage::Apply),
-            ]
-            .spacing(12)
-            .align_y(Alignment::Center),
+        let title = match self.filter {
+            true => tr("ST_DLG_FILTER_FORMULA_TITLE"),
+            false => tr("ST_DLG_CUSTOM_TITLE"),
+        };
+        let mut body = column![text(title).size(20)].spacing(12);
+        if !self.filter {
+            body = body.push(
+                row![
+                    text(tr("ST_DLG_COLUMN_NAME")).width(90),
+                    text_input(&tr("ST_DLG_COLUMN_NAME_PLACEHOLDER"), &self.name)
+                        .id(NAME_ID)
+                        .on_input(CustomMessage::Name)
+                        .on_submit(CustomMessage::Apply),
+                ]
+                .spacing(12)
+                .align_y(Alignment::Center),
+            );
+        }
+        body = body.extend([
             row![
                 text(tr("ST_DLG_CUSTOM_FORMULA")).width(90),
                 text_input(&tr("ST_DLG_CUSTOM_FORMULA_EXAMPLE"), &self.expression)
@@ -123,19 +157,21 @@ impl CustomDialog {
                     .on_submit(CustomMessage::Apply),
             ]
             .spacing(12)
-            .align_y(Alignment::Center),
+            .align_y(Alignment::Center)
+            .into(),
             status,
             text(tr_with(
                 "ST_DLG_CUSTOM_COLUMNS",
-                &[("columns", &columns.join(", "))]
+                &[("columns", &columns.join(", "))],
             ))
             .size(12)
-            .color(tokens.muted_text),
+            .color(tokens.muted_text)
+            .into(),
             text(crate::i18n::model::formula_help())
                 .size(12)
-                .color(tokens.muted_text),
-        ]
-        .spacing(12);
+                .color(tokens.muted_text)
+                .into(),
+        ]);
         if let Some(error) = &self.error {
             body = body.push(text(error).style(iced::widget::text::danger));
         }
@@ -156,6 +192,9 @@ impl StepDialog for CustomDialog {
         let step = CustomDialog::update(self, message)?;
         let mut steps = vec![step];
         let name = self.name.trim();
+        if self.filter {
+            return Some(steps);
+        }
         if let Some(at) = self.at
             && self.schema.index_of(name).is_err()
             && at < self.schema.fields().len()

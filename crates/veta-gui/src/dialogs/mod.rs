@@ -109,11 +109,6 @@ pub enum StepMessage {
     Custom(CustomMessage),
 }
 
-/// `text` as a formula's text literal (`"a ""b"""`).
-pub(crate) fn formula_text(text: &str) -> String {
-    format!("\"{}\"", text.replace('"', "\"\""))
-}
-
 pub(crate) fn card<'a, Message: 'a>(
     content: Element<'a, Message>,
     tokens: Tokens,

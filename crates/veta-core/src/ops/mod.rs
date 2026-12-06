@@ -20,7 +20,7 @@ pub(crate) use convert::{FillValue, FormatText};
 pub(crate) use file::{SetMetadata, SetWriterSettings};
 pub(crate) use fill::FillNearest;
 pub(crate) use formula::{Filter, Formula};
-pub(crate) use nested::{ChangeField, Explode, Unnest};
+pub(crate) use nested::{ChangeField, Combine, Explode, Unnest};
 pub use rows::Keep;
 pub(crate) use rows::{
     Buffer, DropDuplicates, DropNulls, Implode, InsertRows, KeepRows, Reverse, Sample, SortRows,

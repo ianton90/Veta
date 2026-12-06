@@ -170,6 +170,19 @@ fn combine_columns_into_a_struct() {
     let _ = app.update(Message::Step(StepMessage::Combine(CombineMessage::Apply)));
     assert!(app.dialog.is_none());
     assert_eq!(names(&app), ["rec", "path", "scores", "owner"]);
+
+    // Each combine is one step, edited in the same dialog.
+    let steps = app.workbook.get(id).unwrap().steps().to_vec();
+    assert_eq!(steps.len(), 3);
+    assert!(matches!(&steps[2], Op::CombineColumns { name, .. } if name == "rec"));
+    let _ = app.update(Message::EditStep(2));
+    let _ = app.update(Message::Step(StepMessage::Combine(CombineMessage::Name(
+        "record".into(),
+    ))));
+    let _ = app.update(Message::Step(StepMessage::Combine(CombineMessage::Apply)));
+    assert!(app.dialog.is_none());
+    assert_eq!(names(&app)[0], "record");
+    assert_eq!(app.workbook.get(id).unwrap().steps().len(), 3);
 }
 
 #[test]

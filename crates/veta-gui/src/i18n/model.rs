@@ -270,6 +270,10 @@ pub fn step_name(step: &Op) -> String {
             "ST_STEP_CUSTOM_COLUMN",
             &[("name", name), ("formula", formula)],
         ),
+        Op::CombineColumns { columns, name } => tr_with(
+            "ST_STEP_COMBINE",
+            &[("columns", &columns.join(", ")), ("name", name)],
+        ),
         Op::Unnest { column } => tr_with("ST_STEP_EXPAND_STRUCT", &[("column", column)]),
         Op::UnnestAll { column } => tr_with("ST_STEP_EXPAND_ALL", &[("column", column)]),
         Op::Explode { column } => tr_with("ST_STEP_EXPLODE_LIST", &[("column", column)]),

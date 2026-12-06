@@ -123,6 +123,8 @@ fn column_steps_round_trip() {
         .unwrap()
         .merge_columns(["label.1", "label.2"], "-", "joined")
         .unwrap()
+        .combine_columns(["joined", "net"], "pair")
+        .unwrap()
         .unnest("point")
         .unwrap()
         .drop_columns(["note"])
@@ -131,7 +133,7 @@ fn column_steps_round_trip() {
     mask[0] = false;
     let df = df.keep_columns(Columns::Mask(mask)).unwrap();
     let recipe = round_trip(df);
-    assert_eq!(recipe.steps.len(), 18);
+    assert_eq!(recipe.steps.len(), 19);
 }
 
 #[test]

@@ -209,6 +209,29 @@ fn split_merge_nested_shift() {
         let unnested = df.unnest("point").unwrap();
         assert_eq!(unnested.columns()[3], "point.x");
         assert_eq!(ints(&unnested, "point.x"), ints(&df, "id"));
+        // Combining the fields again undoes it; other columns keep names.
+        let combined = unnested.combine_columns(["point.x"], "point").unwrap();
+        assert_eq!(combined.schema(), df.schema());
+        assert_eq!(combined.rows(0..10).unwrap(), df.rows(0..10).unwrap());
+        let both = df.combine_columns(["amount", "id"], "rec").unwrap();
+        assert_eq!(both.columns(), ["rec", "name", "point", "tags"]);
+        let DataType::Struct(fields) = both.schema().field(0).data_type().clone() else {
+            panic!()
+        };
+        let names: Vec<_> = fields.iter().map(|f| f.name().as_str()).collect();
+        assert_eq!(names, ["amount", "id"]);
+        let code = |r: veta_core::Result<DataFrame>| match r {
+            Err(veta_core::Error::Invalid(e)) => Some(e.code),
+            _ => None,
+        };
+        assert_eq!(
+            code(df.combine_columns(["id"], "name")),
+            Some(veta_core::error::ErrorCode::ColumnExists)
+        );
+        assert_eq!(
+            code(df.combine_columns(Vec::<String>::new(), "x")),
+            Some(veta_core::error::ErrorCode::CombineNoColumns)
+        );
         let added = df.add_field("point", &[], "y", DataType::Float64).unwrap();
         let DataType::Struct(fields) = added.schema().field(3).data_type().clone() else {
             panic!()

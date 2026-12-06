@@ -103,7 +103,7 @@ impl App {
             }
             Action::CombineStruct => {
                 if let Some(id) = self.active {
-                    return self.open_combine_dialog(id);
+                    return self.open_combine_dialog(id, None);
                 }
             }
             Action::CollectList => {
@@ -337,7 +337,17 @@ impl App {
     }
 
     /// Opens the combine dialog on the selected columns.
-    pub(crate) fn open_combine_dialog(&mut self, id: DocumentId) -> Task<Message> {
+    /// Opens the combine dialog on the selected columns, or on the combine
+    /// step at `index` (given its columns and name).
+    pub(crate) fn open_combine_dialog(
+        &mut self,
+        id: DocumentId,
+        step: Option<(usize, Vec<String>, String)>,
+    ) -> Task<Message> {
+        if let Some((i, columns, name)) = step {
+            self.open_step_dialog(id, CombineDialog::new(columns, name), Some(i));
+            return select_name();
+        }
         let columns = self.selected_column_names(id);
         // Columns from one expanded struct (`a.x`, `a.y`) go back into `a`.
         let prefix = columns
@@ -355,21 +365,7 @@ impl App {
             self.errors.push(tr("ST_MSG_SELECT_COLUMNS_COMBINE"));
             return Task::none();
         }
-        // Where the first column is.
-        let at = self.selected_columns(id).map_or(0, |c| c.start);
-        let taken = self
-            .workbook
-            .get(id)
-            .map(|d| {
-                d.schema()
-                    .fields()
-                    .iter()
-                    .map(|f| f.name().clone())
-                    .filter(|n| !columns.contains(n))
-                    .collect()
-            })
-            .unwrap_or_default();
-        let dialog = CombineDialog::new(columns, name, at, taken);
+        let dialog = CombineDialog::new(columns, name);
         self.open_step_dialog(id, dialog, None);
         select_name()
     }
