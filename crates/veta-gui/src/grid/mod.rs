@@ -231,7 +231,14 @@ pub struct GridView {
     span: Span,
     /// First row of `cells`.
     window_start: usize,
+    /// The loaded rows' text, by screen column; only the columns marked in
+    /// `formatted` are filled (#55).
     cells: Vec<Vec<Option<String>>>,
+    /// Screen columns whose text is in `cells`: those in view, a screen to
+    /// either side, and the selected one.
+    formatted: Vec<bool>,
+    /// Columns to fit to their values once formatted.
+    unfitted: BTreeSet<usize>,
     /// The loaded rows as the columns on screen, for the lines of open
     /// cells.
     batch: Option<RecordBatch>,
@@ -319,6 +326,8 @@ impl GridView {
             span: Span::Cell,
             window_start: 0,
             cells: Vec::new(),
+            formatted: Vec::new(),
+            unfitted: BTreeSet::new(),
             batch: None,
             expanded: BTreeSet::new(),
             background: false,
@@ -672,7 +681,12 @@ impl GridView {
         self.reveal(row, column);
     }
 
+    /// A loaded cell's text (`Some(None)`: null); `None` if its row isn't
+    /// loaded or its column isn't formatted.
     fn cell(&self, row: usize, column: usize) -> Option<&Option<String>> {
+        if !self.formatted.get(column).copied().unwrap_or(false) {
+            return None;
+        }
         self.cells
             .get(row.checked_sub(self.window_start)?)?
             .get(column)

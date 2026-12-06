@@ -182,6 +182,7 @@ impl GridView {
         let needed = self.first_row..(self.first_row + self.visible_rows + 1).min(self.num_rows);
         let window_end = self.window_start + self.cells.len();
         if !force && needed.start >= self.window_start && needed.end <= window_end {
+            self.format_cells();
             return;
         }
         let start = self.first_row.saturating_sub(self.visible_rows);
@@ -242,60 +243,115 @@ impl GridView {
         self.load(document, false);
     }
 
-    /// Makes `batch` the loaded rows, starting at row `start`.
+    /// Makes `batch` the loaded rows, starting at row `start`, and formats
+    /// the columns around the view.
     fn install(&mut self, start: usize, batch: veta_core::Result<RecordBatch>) {
-        let formatted = batch.and_then(|batch| {
-            let batch = self.display_batch(batch)?;
-            // Lists and maps show only a summary ("[3 items]"): their
-            // contents aren't formatted (a column of embeddings would format
-            // thousands of numbers per row for nothing).
-            let items: Vec<bool> = batch
-                .columns()
-                .iter()
-                .map(|c| has_items(c.data_type()))
-                .collect();
-            let plain: Vec<usize> = (0..items.len()).filter(|&i| !items[i]).collect();
-            let formatted = match plain.is_empty() {
-                true => vec![Vec::new(); batch.num_rows()],
-                false => format_batch(&batch.project(&plain)?)?,
-            };
-            let mut cells: Vec<Vec<Option<String>>> = formatted
-                .into_iter()
-                .map(|row| {
-                    let mut values = row.into_iter();
-                    items
-                        .iter()
-                        .map(|&item| if item { None } else { values.next().flatten() })
-                        .collect()
-                })
-                .collect();
-            for (i, column) in batch.columns().iter().enumerate() {
-                if !items[i] {
-                    continue;
-                }
-                for (row, cells) in cells.iter_mut().enumerate() {
-                    let node = veta_core::values::node::Node::new(column.clone(), row);
-                    if let Some(summary) = crate::i18n::model::summary(&node) {
-                        cells[i] = Some(summary);
-                    }
-                }
-            }
-            Ok((cells, batch))
-        });
-        match formatted {
-            Ok((cells, batch)) => {
+        match batch.and_then(|batch| self.display_batch(batch)) {
+            Ok(batch) => {
                 self.window_start = start;
-                self.cells = cells;
+                self.cells = vec![vec![None; batch.num_columns()]; batch.num_rows()];
+                self.formatted = vec![false; batch.num_columns()];
                 self.batch = Some(batch);
                 self.error = None;
+                self.format_cells();
             }
-            Err(e) => {
-                self.cells.clear();
-                self.batch = None;
-                self.error = Some(crate::i18n::errors::error_text(&e));
-            }
+            Err(e) => self.failed(e),
         }
         self.build_trees();
+    }
+
+    fn failed(&mut self, error: veta_core::Error) {
+        self.cells.clear();
+        self.formatted.clear();
+        self.batch = None;
+        self.error = Some(crate::i18n::errors::error_text(&error));
+    }
+
+    /// Screen columns to have as text: those within a screen's width of the
+    /// view, and the selected one.
+    fn wanted_columns(&self) -> Vec<bool> {
+        let (from, to) = (
+            self.scroll_x - self.body_width,
+            self.scroll_x + 2.0 * self.body_width,
+        );
+        let mut x = 0.0;
+        let mut wanted: Vec<bool> = self
+            .columns
+            .iter()
+            .map(|c| {
+                let (left, right) = (x, x + c.width);
+                x = right;
+                right >= from && left <= to
+            })
+            .collect();
+        if let Some((_, c)) = self.selected
+            && let Some(w) = wanted.get_mut(c)
+        {
+            *w = true;
+        }
+        wanted
+    }
+
+    /// Formats the loaded rows' wanted columns not yet formatted, and
+    /// forgets the others' text: a file with thousands of columns only
+    /// formats those near the view (#55).
+    pub(super) fn format_cells(&mut self) {
+        let Some(batch) = &self.batch else {
+            return;
+        };
+        let wanted = self.wanted_columns();
+        if wanted.len() != batch.num_columns() || self.formatted.len() != wanted.len() {
+            // Out of step with the columns; the next load formats them.
+            return;
+        }
+        let new: Vec<usize> = (0..wanted.len())
+            .filter(|&i| wanted[i] && !self.formatted[i])
+            .collect();
+        let dropped: Vec<usize> = (0..wanted.len())
+            .filter(|&i| !wanted[i] && self.formatted[i])
+            .collect();
+        for i in dropped {
+            self.formatted[i] = false;
+            self.cells.iter_mut().for_each(|row| row[i] = None);
+        }
+        if new.is_empty() {
+            return;
+        }
+        match format_columns(batch, &new) {
+            Ok(columns) => {
+                for (i, values) in new.iter().zip(columns) {
+                    for (row, value) in self.cells.iter_mut().zip(values) {
+                        row[*i] = value;
+                    }
+                    self.formatted[*i] = true;
+                }
+            }
+            Err(e) => return self.failed(e),
+        }
+        let fit: Vec<usize> = self
+            .unfitted
+            .iter()
+            .copied()
+            .filter(|&i| self.formatted.get(i).copied().unwrap_or(false))
+            .collect();
+        // Columns left of the view keep it where it is as they widen.
+        let lefts: Vec<f32> = self
+            .columns
+            .iter()
+            .scan(0.0, |x, c| {
+                let left = *x;
+                *x += c.width;
+                Some(left)
+            })
+            .collect();
+        for i in fit {
+            let before = self.columns[i].width;
+            self.fit_column(i);
+            if lefts[i] < self.scroll_x {
+                self.scroll_x += self.columns[i].width - before;
+            }
+        }
+        self.scroll_x = self.scroll_x.clamp(0.0, self.max_scroll_x());
     }
 
     /// `batch` (document columns) as the columns on screen.
@@ -324,4 +380,37 @@ impl GridView {
             &options,
         )?)
     }
+}
+
+/// The text of `columns` of `batch`, column by column. Lists and maps show
+/// only a summary ("[3 items]"): their contents aren't formatted (a column
+/// of embeddings would format thousands of numbers per row for nothing).
+fn format_columns(
+    batch: &RecordBatch,
+    columns: &[usize],
+) -> veta_core::Result<Vec<Vec<Option<String>>>> {
+    let plain: Vec<usize> = columns
+        .iter()
+        .copied()
+        .filter(|&i| !has_items(batch.column(i).data_type()))
+        .collect();
+    let mut text = match plain.is_empty() {
+        true => Vec::new(),
+        false => format_batch(&batch.project(&plain)?)?,
+    };
+    columns
+        .iter()
+        .map(|&i| {
+            let column = batch.column(i);
+            Ok(match plain.iter().position(|&p| p == i) {
+                Some(k) => text.iter_mut().map(|row| row[k].take()).collect(),
+                None => (0..batch.num_rows())
+                    .map(|row| {
+                        let node = veta_core::values::node::Node::new(column.clone(), row);
+                        crate::i18n::model::summary(&node)
+                    })
+                    .collect(),
+            })
+        })
+        .collect()
 }

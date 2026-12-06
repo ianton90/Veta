@@ -91,7 +91,14 @@ impl GridView {
         }
     }
 
+    /// Fits column `i` to its header and loaded values; a column not
+    /// formatted yet is fitted once it is.
     pub(super) fn fit_column(&mut self, i: usize) {
+        if !self.formatted.get(i).copied().unwrap_or(false) {
+            self.unfitted.insert(i);
+            return;
+        }
+        self.unfitted.remove(&i);
         let column = &self.columns[i];
         let values = self
             .cells
@@ -195,6 +202,7 @@ impl GridView {
     pub(super) fn set_scroll(&mut self, first_row: usize, scroll_x: f32) {
         self.first_row = first_row.min(self.max_first_row());
         self.scroll_x = scroll_x.clamp(0.0, self.max_scroll_x());
+        self.format_cells();
     }
 
     /// Scrolls the minimum needed for a cell to be fully visible.

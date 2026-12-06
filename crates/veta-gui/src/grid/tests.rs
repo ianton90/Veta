@@ -175,3 +175,66 @@ fn thumb_math_round_trips() {
     assert!((offset - 450.0).abs() < 1e-3);
     assert!(thumb(400.0, 50.0, 100.0, 0.0).is_none());
 }
+
+#[test]
+fn formats_only_columns_near_the_view() {
+    use veta_core::arrow::array::{ArrayRef, StringArray};
+    use veta_core::arrow::datatypes::{DataType, Field, Schema};
+    // 2000 columns of long text: only those near the view are formatted.
+    let n = 2000;
+    let schema = std::sync::Arc::new(Schema::new(
+        (0..n)
+            .map(|c| Field::new(format!("c{c}"), DataType::Utf8, true))
+            .collect::<Vec<_>>(),
+    ));
+    let columns: Vec<ArrayRef> = (0..n)
+        .map(|c| {
+            std::sync::Arc::new(StringArray::from_iter_values(
+                (0..30).map(|r| format!("value {r} of column {c}")),
+            )) as ArrayRef
+        })
+        .collect();
+    let batch = RecordBatch::try_new(schema.clone(), columns).unwrap();
+    let frame = veta_core::DataFrame::from_batches(schema, vec![batch]).unwrap();
+    let doc = Document::imported(std::path::Path::new("wide.csv"), frame);
+    let mut view = GridView::new(&doc, 13.0);
+    resized(&mut view, &doc, 20);
+    let formatted = |view: &GridView| view.formatted.iter().filter(|&&f| f).count();
+    assert!(formatted(&view) < 50, "{}", formatted(&view));
+    assert_eq!(view.value(0, 0), Some(Some("value 0 of column 0")));
+    assert_eq!(view.value(0, n - 1), None);
+    // Visible columns are fitted to their values once formatted.
+    assert!(view.columns[0].width > MIN_FITTED_WIDTH);
+
+    view.apply(
+        GridEvent::Scroll {
+            first_row: 0,
+            scroll_x: f32::MAX,
+        },
+        &doc,
+    );
+    assert_eq!(view.value(5, n - 1), Some(Some("value 5 of column 1999")));
+    assert!(view.columns[n - 1].width > MIN_FITTED_WIDTH);
+    assert_eq!(view.value(0, 0), None, "far columns are let go");
+    assert!(formatted(&view) < 50);
+
+    // The selected cell stays formatted (the formula bar shows it).
+    view.apply(
+        GridEvent::Select {
+            row: 3,
+            column: n - 2,
+        },
+        &doc,
+    );
+    view.apply(
+        GridEvent::Scroll {
+            first_row: 0,
+            scroll_x: 0.0,
+        },
+        &doc,
+    );
+    assert_eq!(
+        view.selected_edit_value(),
+        Some(Some("value 3 of column 1998"))
+    );
+}

@@ -141,7 +141,8 @@ veta-gui/src/
     mod.rs               GridView: per-tab state, selection, events
     geometry.rs          columns on screen, row lines, hit testing
     items.rs             open cells: nested values as trees of lines
-    load.rs              row windows, background reads, filter view
+    load.rs              row windows, background reads, filter view;
+                         only columns near the view are formatted
     input.rs             the Grid widget and its event handling
     draw.rs              drawing
   panes/                 formula bar, status bar, right-click menu,
