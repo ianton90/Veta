@@ -4,8 +4,8 @@
 //!
 //! Distinct values are counted exactly (by 64-bit hash) up to
 //! [`EXACT_DISTINCT_LIMIT`] values, then estimated with HyperLogLog.
-//! [`quick_stats`] reads nulls, min and max from a Parquet footer without
-//! touching the data.
+//! `quick_stats` reads nulls, min and max from a Parquet footer without
+//! touching the data ([`DataFrame::footer_stats`](crate::DataFrame::footer_stats)).
 
 use arrow::array::{Array, ArrayRef};
 use arrow::datatypes::{DataType, SchemaRef};
@@ -316,7 +316,7 @@ impl StatsJob {
 /// Nulls, min and max of a top-level column from the Parquet footer, when
 /// every row group has them. Count and the other fields stay unset (zero /
 /// `None`) except `count`, which is the file's row count.
-pub fn quick_stats(
+pub(crate) fn quick_stats(
     metadata: &parquet::file::metadata::ParquetMetaData,
     schema: &SchemaRef,
     column: &str,

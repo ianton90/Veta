@@ -150,10 +150,12 @@ impl App {
         };
         let columns = names
             .into_iter()
-            .map(|c| {
-                let full = self.stats.cache.get(&(id, revision, c.clone())).cloned();
-                let pending = full.is_none();
-                (c, full, pending)
+            .map(|c| match self.stats.cache.get(&(id, revision, c.clone())) {
+                Some(full) => (c, Some(full.clone()), false),
+                None => {
+                    let quick = doc.footer_stats(&c);
+                    (c, quick, true)
+                }
             })
             .collect();
         let progress = self

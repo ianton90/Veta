@@ -73,6 +73,10 @@ impl Step for KeepRows {
 pub(crate) struct SortRows(pub(crate) Sort);
 
 impl Step for SortRows {
+    fn keeps_values(&self) -> bool {
+        true
+    }
+
     fn op(&self) -> Result<Op> {
         let keys = &self.0.keys;
         Ok(Op::Sort {
@@ -164,6 +168,10 @@ impl Reverse {
 }
 
 impl Step for Reverse {
+    fn keeps_values(&self) -> bool {
+        true
+    }
+
     fn op(&self) -> Result<Op> {
         Ok(Op::Reverse)
     }
@@ -411,6 +419,10 @@ impl Step for DropDuplicates {
 pub(crate) struct Buffer;
 
 impl Step for Buffer {
+    fn keeps_values(&self) -> bool {
+        true
+    }
+
     fn op(&self) -> Result<Op> {
         Ok(Op::Buffer)
     }

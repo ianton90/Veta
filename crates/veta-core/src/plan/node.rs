@@ -9,6 +9,7 @@ use arrow::array::{ArrayRef, UInt32Array};
 use arrow::compute::{concat_batches, take_record_batch};
 use arrow::datatypes::{Field, Schema, SchemaRef};
 use arrow::record_batch::{RecordBatch, RecordBatchOptions};
+use parquet::file::metadata::ParquetMetaData;
 
 use super::PASS_ROWS;
 use super::progress::{Progress, Task};
@@ -226,6 +227,58 @@ impl Node {
         match &self.effect {
             Effect::Later => self.computed(&Context::default()),
             effect => Ok(effect),
+        }
+    }
+
+    /// How the output is read, if known without computing anything.
+    fn known(&self) -> Option<&Effect> {
+        match &self.effect {
+            Effect::Later => self.computed.get(),
+            effect => Some(effect),
+        }
+    }
+
+    /// Where output column `position` comes from in the Parquet file read
+    /// last, when every step since keeps its values (in any order), found
+    /// without computing anything: the file's footer and schema, the
+    /// column's name there, and how many null rows the steps added.
+    pub(crate) fn file_column(
+        &self,
+        position: usize,
+    ) -> Option<(Arc<ParquetMetaData>, SchemaRef, String, u64)> {
+        let (mut node, mut position, mut added) = (self, position, 0u64);
+        loop {
+            let keeps = node.step.as_ref().is_some_and(|s| s.keeps_values());
+            if !keeps {
+                match node.known()? {
+                    Effect::Data(_) => {
+                        // The file's own data: the source step set the
+                        // file settings (a kept copy shares its input's).
+                        let own = node
+                            .parent
+                            .as_ref()
+                            .is_none_or(|p| !Arc::ptr_eq(&p.file, &node.file));
+                        let footer = node.file.footer.clone().filter(|_| own)?;
+                        let name = node.schema.field(position).name().clone();
+                        return Some((footer, node.schema.clone(), name, added));
+                    }
+                    Effect::Columns(map) => position = map[position],
+                    Effect::Derived(map) => match map[position] {
+                        Col::Input(j) => position = j,
+                        Col::New(_) => return None,
+                    },
+                    Effect::Patch(table) => {
+                        let name = node.schema.field(position).name();
+                        if table.schema().index_of(name).is_ok() {
+                            return None;
+                        }
+                    }
+                    Effect::Insert { count, .. } => added += *count as u64,
+                    Effect::Order(_) => {}
+                    _ => return None,
+                }
+            }
+            node = node.parent.as_deref()?;
         }
     }
 

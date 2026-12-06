@@ -77,6 +77,7 @@ impl Step for ReadParquet {
                 writer: writer_settings(&footer),
                 info: Some(file_info(&footer, file_size)),
                 report: None,
+                footer: Some(footer.clone()),
             }),
         })
     }

@@ -294,12 +294,13 @@ fn statistics_pane_follows_selection_and_edits() {
 
     let _ = app.update(Message::Action(Action::StatisticsPane));
     assert_eq!(app.side_tab, SideTab::Stats);
-    // Nothing yet while the pass runs.
+    // The file's footer statistics while the pass runs.
     let view = app.stats_view(id, false);
     assert_eq!(view.columns.len(), 1);
     let (name, stats, partial) = &view.columns[0];
     assert_eq!(name, "id");
-    assert!(*partial && stats.is_none());
+    let quick = stats.as_ref().unwrap();
+    assert!(*partial && quick.max.is_some() && quick.distinct.is_none());
     assert_eq!(app.stats.running.as_ref().unwrap().columns, ["id"]);
     finish_stats(&mut app);
     let view = app.stats_view(id, false);

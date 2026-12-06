@@ -8,6 +8,7 @@ use std::sync::Arc;
 use arrow::array::{ArrayRef, UInt32Array};
 
 use arrow::datatypes::SchemaRef;
+use parquet::file::metadata::ParquetMetaData;
 
 use super::cells::CellView;
 use super::node::Node;
@@ -87,6 +88,8 @@ pub(crate) struct FileSettings {
     pub(crate) info: Option<FileInfo>,
     /// What reading a CSV file found (values that didn't fit their type).
     pub(crate) report: Option<ImportReport>,
+    /// The Parquet file's footer, for statistics read without the data.
+    pub(crate) footer: Option<Arc<ParquetMetaData>>,
 }
 
 /// One kind of step. A new transformation is a new type implementing this
@@ -104,6 +107,12 @@ pub(crate) trait Step: fmt::Debug + Send + Sync {
     /// For [`Effect::Derived`]: the new columns for input rows `rows`.
     fn derive(&self, _input: &Arc<Node>, _rows: Range<usize>) -> Result<Vec<ArrayRef>> {
         Err(invalid!(ComputeFirst))
+    }
+
+    /// Every column's values pass through the step whole, in some order
+    /// (sort, reverse, buffer), so statistics of them still hold.
+    fn keeps_values(&self) -> bool {
+        false
     }
 
     /// For [`Effect::Later`]: how the output is read, once computed.

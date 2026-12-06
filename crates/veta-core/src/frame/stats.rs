@@ -10,13 +10,29 @@ use arrow::datatypes::{DataType, Field, Schema};
 use arrow::record_batch::RecordBatch;
 use arrow::row::{RowConverter, SortField};
 
-use super::{Column, DataFrame};
+use super::{Column, ColumnRef, DataFrame};
 use crate::error::Result;
 use crate::ops::Columns;
 use crate::plan::Task;
-use crate::stats::{Aggregate, Interpolation, Needs, Stat, StatValue};
+use crate::stats::{Aggregate, ColumnStats, Interpolation, Needs, Stat, StatValue};
 
 impl DataFrame {
+    /// Rows, nulls, min and max of `column` from the footer of the Parquet
+    /// file read last, without reading data or running pending steps: when
+    /// every step since keeps the column's values (picking or renaming
+    /// columns, formulas on others, sort, reverse; inserted rows count as
+    /// nulls) and the file has them for every row group. The other fields
+    /// are unset.
+    pub fn footer_stats(&self, column: impl ColumnRef) -> Option<ColumnStats> {
+        let position = column.position(self.schema_ref()).ok()?;
+        let (footer, schema, name, added) = self.node.file_column(position)?;
+        let mut stats = crate::stats::quick_stats(&footer, &schema, &name)?;
+        stats.column = self.schema_ref().field(position).name().clone();
+        stats.count += added;
+        stats.nulls += added;
+        Some(stats)
+    }
+
     /// The running statistics of the columns at `positions`, each with what
     /// its `needs` say, in one pass.
     fn aggregate(&self, positions: &[usize], needs: &[Needs]) -> Result<Vec<Aggregate>> {

@@ -143,3 +143,60 @@ fn on_a_sample_and_empty() {
     assert!(x.min().unwrap().is_null(0));
     assert_eq!(x.n_unique().unwrap(), 0);
 }
+
+#[test]
+fn footer_statistics_through_steps_that_keep_values() {
+    use veta_core::expr::col;
+    use veta_core::{Invalid, Order, read_parquet};
+    let dir = veta_testkit::TempDir::new();
+    let path = dir.join("m.parquet");
+    veta_testkit::fixtures::mixed_settings(&path);
+    for lazy in [false, true] {
+        let df = read_parquet(&path, lazy).unwrap();
+        let before = df.footer_stats("id").unwrap();
+        assert_eq!(before.count, df.num_rows().unwrap() as u64);
+        let full = df.column("id").unwrap();
+        assert_eq!(before.nulls, full.count_nulls().unwrap() as u64);
+        assert_eq!(before.min.as_ref().unwrap(), &full.min().unwrap());
+        assert_eq!(before.max.as_ref().unwrap(), &full.max().unwrap());
+        // Written without statistics.
+        assert!(df.footer_stats("score").is_none());
+
+        // Renamed, moved, rows added, sorted (still pending when lazy), and
+        // a formula on another column.
+        let kept = df
+            .rename([("id", "key")])
+            .unwrap()
+            .move_column("key", 2)
+            .unwrap()
+            .insert_rows(0, 5)
+            .unwrap()
+            .sort([("name", Order::Asc)], false)
+            .unwrap()
+            .apply_formula("twice", col("score") * 2, Invalid::Nan)
+            .unwrap();
+        assert_eq!(kept.pending_step().is_some(), lazy);
+        let quick = kept.footer_stats("key").unwrap();
+        assert_eq!(quick.column, "key");
+        assert_eq!(
+            (quick.count, quick.nulls),
+            (before.count + 5, before.nulls + 5)
+        );
+        assert_eq!(quick.max, before.max);
+        assert!(kept.footer_stats("twice").is_none(), "a new column");
+
+        // Steps that may drop or change values: none.
+        let gone = [
+            kept.filter(col("flag")).unwrap(),
+            kept.set(0, "key", 7).unwrap(),
+            kept.apply_formula("key", col("key") + 1, Invalid::Nan)
+                .unwrap(),
+            kept.drop_rows(0..1).unwrap(),
+        ];
+        for frame in gone {
+            assert!(frame.footer_stats("key").is_none());
+        }
+    }
+    // Data from elsewhere has no footer.
+    assert!(frame(10).footer_stats("x").is_none());
+}

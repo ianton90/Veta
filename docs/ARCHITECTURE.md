@@ -574,7 +574,7 @@ struct that implements `Default`, always passed
 | Column steps | `keep_columns`, `drop_columns`, `rename([(from, to)])`, `move_column(name, at)`, `move_columns(names, at)`, `reorder_columns(names)`, `insert_column(name, type, at)`, `apply_formula(name, expr, Invalid)`, `cast(column, type, CastOptions)`, `fill_null(column, Fill::Value / Down / Up)`, `replace(column, find, with, ReplaceOptions { whole_cell, case_sensitive })`, `format_text`, `split`, `merge_columns`, `unnest`, `explode`, `implode`, `add_field`, `remove_field`, `shift(column, n)`, `shift_all(n)` |
 | Row steps | `filter(expr)`, `sort(keys, nulls_first)`, `slice(rows, columns)` (like `iloc`: rows and columns each `..`, a range or list, names or positions, or a mask), `keep_rows(rows)`, `sample(fraction, seed)`, `insert_rows(at, count)`, `drop_rows(rows)`, `set(row, column, value)`, `drop_nulls(columns)` (a row goes if any listed column is null; no columns means all), `unique(columns, Keep)`, `reverse`, `buffer` |
 | Column statistics | `len` (rows, nulls included), `count_values` (non-null), `count_nulls`, `n_unique`, `min`, `max`, `sum`, `mean`, `median`, `std(sample)`, `var(sample)`, `quantile(q, Interpolation)`, `mode`, `skew(sample)`, `kurtosis(sample)`; later `frequencies` (how often each value appears; also the input for histograms and violin plots) |
-| Frame statistics | `describe`, `stats(columns, [Stat])` (several in one pass) |
+| Frame statistics | `describe`, `stats(columns, [Stat])` (several in one pass), `footer_stats(column)` (from the file's footer, no data read) |
 
 `sample(fraction, seed)` is a row step like `filter`: whether a row is kept
 depends only on its number and the seed, so every column gets the same rows
@@ -634,6 +634,12 @@ to the fourth (merged across pieces with Pébay's formulas), every number
 parts counted on all cores) or value counts (mode). `stats(columns,
 &[Stat])` computes several for several columns in one pass; `describe()`
 gives a frame of them as text. On a sample: `df.sample(fraction, seed)?`.
+`footer_stats(column)` gives rows, nulls, min and max at once from the
+footer of the Parquet file read last, following the column back through
+steps that keep its values (`Step::keeps_values`: sort, reverse, buffer;
+picking, renaming, formulas on other columns; inserted rows add nulls)
+without running pending steps; the Stats pane shows them while the full
+pass runs (#226).
 `var`, `std`, `skew` and `kurtosis` take `sample: bool`: `false` for the
 values as the whole population (dividing by n; m₃/m₂^1.5; m₄/m₂² − 3),
 `true` for a sample (n − 1; bias-corrected, as pandas).

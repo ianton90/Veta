@@ -246,6 +246,12 @@ impl Document {
         self.frame_at(self.evaluated_steps())
     }
 
+    /// Rows, nulls, min and max of `column` (after all steps) from the
+    /// file's footer, while the steps keep its values; read at once.
+    pub(crate) fn footer_stats(&self, column: &str) -> Option<veta_core::stats::ColumnStats> {
+        self.frame.footer_stats(column)
+    }
+
     /// Columns after all steps (planned, whether run or not).
     pub(crate) fn schema(&self) -> SchemaRef {
         self.frame.schema()
