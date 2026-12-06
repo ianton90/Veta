@@ -245,3 +245,80 @@ fn random_draws_repeat() {
     let mean = first.iter().flatten().sum::<f64>() / 3000.0;
     assert!((mean - 0.5).abs() < 0.03, "{mean}");
 }
+
+#[test]
+fn nested_values_equal_json_text() {
+    use veta_core::values::parse_value;
+    let point = DataType::Struct(
+        vec![
+            Field::new("x", DataType::Int64, true),
+            Field::new("tag", DataType::Utf8, true),
+        ]
+        .into(),
+    );
+    let tags = DataType::List(Arc::new(Field::new("item", DataType::Float64, true)));
+    let entries = Field::new(
+        "entries",
+        DataType::Struct(
+            vec![
+                Field::new("key", DataType::Utf8, false),
+                Field::new("value", DataType::Int64, true),
+            ]
+            .into(),
+        ),
+        false,
+    );
+    let counts = DataType::Map(Arc::new(entries), false);
+    let column = |t: &DataType, values: &[Option<&str>]| {
+        let parts: Vec<_> = values.iter().map(|v| parse_value(*v, t).unwrap()).collect();
+        let parts: Vec<&dyn arrow::array::Array> = parts.iter().map(|a| a.as_ref()).collect();
+        arrow::compute::concat(&parts).unwrap()
+    };
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("point", point.clone(), true),
+        Field::new("tags", tags.clone(), true),
+        Field::new("counts", counts.clone(), true),
+    ]));
+    let batch = RecordBatch::try_new(
+        schema.clone(),
+        vec![
+            column(
+                &point,
+                &[
+                    Some(r#"{"x": 1, "tag": "a"}"#),
+                    Some(r#"{"x": 2, "tag": null}"#),
+                    None,
+                ],
+            ),
+            column(&tags, &[Some("[1.5, 2]"), Some("[]"), Some("[1.5]")]),
+            column(
+                &counts,
+                &[Some(r#"{"a": 1}"#), Some(r#"{"a": 1, "b": 2}"#), None],
+            ),
+        ],
+    )
+    .unwrap();
+    let df = DataFrame::from_batches(schema, vec![batch]).unwrap();
+    for df in [df.clone(), df.lazy()] {
+        let rows = |formula: &str| {
+            let condition = veta_core::expr::parse(formula, &df.schema()).unwrap();
+            df.filter(condition).unwrap().num_rows().unwrap()
+        };
+        // Spacing and field order of the text don't matter; missing
+        // fields are null.
+        assert_eq!(rows(r#"[point] = "{""tag"":""a"",""x"":1}""#), 1);
+        assert_eq!(rows(r#"[point] = "{""x"": 2}""#), 1);
+        assert_eq!(rows(r#"[point] <> "{""x"": 2}""#), 1, "null rows drop");
+        assert_eq!(rows(r#"[tags] = "[]""#), 1);
+        assert_eq!(rows(r#""[1.5]" = [tags]"#), 1);
+        assert_eq!(rows(r#"[counts] = "{""a"": 1}""#), 1);
+        // Text that isn't a value of the type matches nothing.
+        assert_eq!(rows(r#"[point] = "x""#), 0);
+        // JSON text for text tests.
+        assert_eq!(rows(r#"contains(to_json([point]), """tag"":null")"#), 1);
+        assert_eq!(rows(r#"starts_with(to_json([tags]), "[1.5")"#), 2);
+        // Only equal or not.
+        let less = veta_core::expr::parse(r#"[point] < "{}""#, &df.schema());
+        assert!(less.and_then(|c| df.filter(c)).is_err());
+    }
+}

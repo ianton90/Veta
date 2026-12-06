@@ -6,8 +6,18 @@ use iced::widget::column;
 /// Id of the first condition's value field, focused when the dialog opens.
 pub const FILTER_VALUE_ID: iced::widget::Id = iced::widget::Id::new("filter-value");
 
-/// Operators that apply to nested (struct, list, map) columns.
-const NESTED_OPS: [FilterOp; 2] = [FilterOp::IsNull, FilterOp::IsNotNull];
+/// Operators that apply to nested (struct, list, map) columns: equality
+/// with a JSON value, text tests on their JSON text, and null tests.
+const NESTED_OPS: [FilterOp; 8] = [
+    FilterOp::Equals,
+    FilterOp::NotEquals,
+    FilterOp::Contains,
+    FilterOp::NotContains,
+    FilterOp::StartsWith,
+    FilterOp::EndsWith,
+    FilterOp::IsNull,
+    FilterOp::IsNotNull,
+];
 
 /// Keep rows that match conditions (Power Query's "Filter Rows").
 #[derive(Debug, Clone, PartialEq)]
@@ -124,7 +134,7 @@ impl FilterDialog {
                 self.edit_condition(i, |c| {
                     c.column = column;
                     if nested && !NESTED_OPS.contains(&c.op) {
-                        c.op = FilterOp::IsNotNull;
+                        c.op = FilterOp::Equals;
                     }
                 });
             }
@@ -146,6 +156,10 @@ impl FilterDialog {
             FilterMessage::Matching(matching) => self.matching = matching,
             FilterMessage::Cancel => {}
             FilterMessage::Apply => {
+                if let Err(error) = self.check_json() {
+                    self.error = Some(error);
+                    return None;
+                }
                 return Some(Filter {
                     conditions: self.conditions.clone(),
                     match_all: self.matching == Matching::All,
@@ -154,6 +168,22 @@ impl FilterDialog {
             }
         }
         None
+    }
+
+    /// Values compared with nested columns must be JSON of their type
+    /// (other text would match no row).
+    fn check_json(&self) -> Result<(), String> {
+        for c in &self.conditions {
+            if !self.is_nested(&c.column) || !matches!(c.op, FilterOp::Equals | FilterOp::NotEquals)
+            {
+                continue;
+            }
+            if let Ok(field) = self.schema.field_with_name(&c.column) {
+                veta_core::values::parse_value(Some(&c.value), field.data_type())
+                    .map_err(|e| error_text(&e))?;
+            }
+        }
+        Ok(())
     }
 
     fn edit_condition(&mut self, i: usize, change: impl FnOnce(&mut Condition)) {
@@ -166,7 +196,10 @@ impl FilterDialog {
         let mut list = column![].spacing(8);
         for (i, c) in self.conditions.iter().enumerate() {
             let nested = self.is_nested(&c.column);
-            let placeholder = tr("ST_DLG_FILTER_VALUE");
+            let placeholder = tr(match nested {
+                true => "ST_DLG_FILTER_JSON_VALUE",
+                false => "ST_DLG_FILTER_VALUE",
+            });
             let mut value = text_input(&placeholder, &c.value).width(Length::Fill);
             if i == 0 {
                 value = value.id(FILTER_VALUE_ID);

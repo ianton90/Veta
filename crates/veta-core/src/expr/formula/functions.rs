@@ -741,6 +741,7 @@ static FUNCTIONS: &[Function] = &[
             ok(text::to_datetime(a.expr(0)?, &a.text(1)?))
         }
     ),
+    f!("text", "to_json", "to_json(x)", |a| one(a, text::to_json)),
     // Dates.
     f!("date", "year", "year(x)", |a| one(a, date::year)),
     f!("date", "quarter", "quarter(x)", |a| one(a, date::quarter)),

@@ -61,7 +61,11 @@ impl Function for Compare {
     }
 
     fn data_type(&self, args: &[DataType]) -> Result<DataType> {
-        compared(&args[0], &args[1]).ok_or_else(|| cant_compare(&args[0], &args[1]))?;
+        let t = compared(&args[0], &args[1]).ok_or_else(|| cant_compare(&args[0], &args[1]))?;
+        // Structs, lists and maps are only equal or not.
+        if t.is_nested() && !matches!(self.0, Cmp::Equals) {
+            return Err(cant_compare(&args[0], &args[1]));
+        }
         Ok(DataType::Boolean)
     }
 
@@ -89,6 +93,12 @@ fn compare(op: Cmp, a: &ArrayRef, b: &ArrayRef) -> Result<BooleanArray> {
         return Ok(BooleanArray::new_null(a.len()));
     }
     let (a, b) = (to(a, &t)?, to(b, &t)?);
+    if t.is_nested() {
+        return match op {
+            Cmp::Equals => nested_equals(&a, &b),
+            _ => Err(cant_compare(a.data_type(), b.data_type())),
+        };
+    }
     Ok(match op {
         Cmp::Equals => cmp::eq(&a, &b)?,
         Cmp::Greater => cmp::gt(&a, &b)?,
@@ -96,6 +106,17 @@ fn compare(op: Cmp, a: &ArrayRef, b: &ArrayRef) -> Result<BooleanArray> {
         Cmp::Less => cmp::lt(&a, &b)?,
         Cmp::LessEq => cmp::lt_eq(&a, &b)?,
     })
+}
+
+/// Whether structs, lists or maps of one type are equal, row by row
+/// (Arrow's row format: NaN equals itself, as in other comparisons).
+fn nested_equals(a: &ArrayRef, b: &ArrayRef) -> Result<BooleanArray> {
+    let converter = RowConverter::new(vec![SortField::new(a.data_type().clone())])?;
+    let left = converter.convert_columns(std::slice::from_ref(a))?;
+    let right = converter.convert_columns(std::slice::from_ref(b))?;
+    Ok((0..a.len())
+        .map(|i| (a.is_valid(i) && b.is_valid(i)).then(|| left.row(i) == right.row(i)))
+        .collect())
 }
 
 /// `low <= a <= high`.
@@ -113,7 +134,10 @@ impl Function for Between {
 
     fn data_type(&self, args: &[DataType]) -> Result<DataType> {
         for bound in &args[1..] {
-            compared(&args[0], bound).ok_or_else(|| cant_compare(&args[0], bound))?;
+            let t = compared(&args[0], bound).ok_or_else(|| cant_compare(&args[0], bound))?;
+            if t.is_nested() {
+                return Err(cant_compare(&args[0], bound));
+            }
         }
         Ok(DataType::Boolean)
     }

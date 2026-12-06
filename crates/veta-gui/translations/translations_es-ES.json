@@ -264,6 +264,7 @@
   "ST_DLG_FILTER_FORMULA_KEEPS": "Conserva las filas en las que da TRUE.",
   "ST_DLG_FILTER_FORMULA_NOT_BOOL": "La fórmula da {type}; un filtro necesita TRUE o FALSE.",
   "ST_DLG_FILTER_FORMULA_TITLE": "Filtrar filas con una fórmula",
+  "ST_DLG_FILTER_JSON_VALUE": "JSON, p. ej. [1, 2]",
   "ST_DLG_FILTER_KEEP_MATCHING": "Conservar las filas que cumplan",
   "ST_DLG_FILTER_NOTE": "Los valores se leen con el tipo de la columna. «Aa» distingue mayúsculas y minúsculas.",
   "ST_DLG_FILTER_TITLE": "Filtrar filas",

@@ -95,9 +95,16 @@ impl Condition {
     fn formula(&self, schema: &Schema) -> String {
         let column = format!("[{}]", self.column);
         let ignore = self.ignores_case(schema);
+        let nested = column_type(schema, &self.column).is_some_and(DataType::is_nested);
         let (left, value) = match ignore {
             true => (format!("lower({column})"), self.value.to_lowercase()),
             false => (column.clone(), self.value.clone()),
+        };
+        // Text tests on a struct, list or map search its JSON text; `=`
+        // reads the value as JSON.
+        let tested = match nested {
+            true => format!("to_json({column})"),
+            false => left.clone(),
         };
         let number = column_type(schema, &self.column).is_some_and(DataType::is_numeric)
             && value.trim().parse::<f64>().is_ok();
@@ -105,7 +112,7 @@ impl Condition {
             true => value.trim().to_owned(),
             false => quoted(&value),
         };
-        let test = |f: &str| format!("{f}({left}, {})", quoted(&value));
+        let test = |f: &str| format!("{f}({tested}, {})", quoted(&value));
         match self.op {
             FilterOp::IsNull => format!("is_null({column})"),
             FilterOp::IsNotNull => format!("not(is_null({column}))"),
@@ -224,22 +231,34 @@ fn split_top<'a>(text: &'a str, separator: &str) -> Vec<&'a str> {
     parts
 }
 
-/// `[column]` or `lower([column])` at the start of `text`: the column, and
-/// whether the case is ignored, and the rest.
-fn column_at(text: &str) -> Option<(String, bool, &str)> {
-    let (text, lower) = match text.strip_prefix("lower(") {
-        Some(rest) => (rest, true),
-        None => (text, false),
+/// How a condition reads its column.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Read {
+    /// `[column]`
+    Plain,
+    /// `lower([column])`: the case is ignored.
+    Lower,
+    /// `to_json([column])`: a nested column's JSON text.
+    Json,
+}
+
+/// `[column]`, `lower([column])` or `to_json([column])` at the start of
+/// `text`: the column, how it is read, and the rest.
+fn column_at(text: &str) -> Option<(String, Read, &str)> {
+    let (text, read) = match (text.strip_prefix("lower("), text.strip_prefix("to_json(")) {
+        (Some(rest), _) => (rest, Read::Lower),
+        (_, Some(rest)) => (rest, Read::Json),
+        _ => (text, Read::Plain),
     };
     let rest = text.strip_prefix('[')?;
     let end = rest.find(']')?;
     let column = rest[..end].to_owned();
     let rest = &rest[end + 1..];
-    let rest = match lower {
-        true => rest.strip_prefix(')')?,
-        false => rest,
+    let rest = match read {
+        Read::Plain => rest,
+        _ => rest.strip_prefix(')')?,
     };
-    Some((column, lower, rest))
+    Some((column, read, rest))
 }
 
 /// A whole text literal: its text.
@@ -261,24 +280,30 @@ fn literal(text: &str) -> Option<String> {
 
 /// One condition as [`Condition::formula`] writes it.
 fn condition(text: &str, schema: &Schema) -> Option<Condition> {
-    let make = |column: String, op, value: String, lower: bool| {
+    let make = |column: String, op, value: String, read: Read| {
         let text_column = column_type(schema, &column).is_some_and(is_text);
+        let nested = column_type(schema, &column).is_some_and(DataType::is_nested);
+        // Nested columns are searched as JSON, and only there.
+        let test = TESTS.iter().any(|(o, _)| *o == op);
+        if (nested && test != (read == Read::Json)) || (!nested && read == Read::Json) {
+            return None;
+        }
         // Null tests don't compare text.
         let compares = !matches!(op, FilterOp::IsNull | FilterOp::IsNotNull);
         Some(Condition {
-            case_sensitive: text_column && !lower && compares,
+            case_sensitive: text_column && read == Read::Plain && compares,
             column,
             op,
             value,
         })
     };
     let nulls = |text: &str| -> Option<String> {
-        let (column, lower, rest) = column_at(text.strip_prefix("is_null(")?)?;
-        (!lower && rest == ")").then_some(column)
+        let (column, read, rest) = column_at(text.strip_prefix("is_null(")?)?;
+        (read == Read::Plain && rest == ")").then_some(column)
     };
     if let Some(inner) = text.strip_prefix("not(").and_then(|t| t.strip_suffix(')')) {
         if let Some(column) = nulls(inner) {
-            return make(column, FilterOp::IsNotNull, String::new(), false);
+            return make(column, FilterOp::IsNotNull, String::new(), Read::Plain);
         }
         let c = condition(inner, schema)?;
         return match c.op {
@@ -290,7 +315,7 @@ fn condition(text: &str, schema: &Schema) -> Option<Condition> {
         };
     }
     if let Some(column) = nulls(text) {
-        return make(column, FilterOp::IsNull, String::new(), false);
+        return make(column, FilterOp::IsNull, String::new(), Read::Plain);
     }
     for (op, f) in TESTS {
         if let Some(args) = text
@@ -298,12 +323,15 @@ fn condition(text: &str, schema: &Schema) -> Option<Condition> {
             .and_then(|t| t.strip_prefix('('))
             .and_then(|t| t.strip_suffix(')'))
         {
-            let (column, lower, rest) = column_at(args)?;
+            let (column, read, rest) = column_at(args)?;
             let value = literal(rest.strip_prefix(", ")?)?;
-            return make(column, op, value, lower);
+            return make(column, op, value, read);
         }
     }
-    let (column, lower, rest) = column_at(text)?;
+    let (column, read, rest) = column_at(text)?;
+    if read == Read::Json {
+        return None;
+    }
     let rest = rest.strip_prefix(' ')?;
     let (op, rest) = COMPARISONS.iter().find_map(|(op, symbol)| {
         let rest = rest.strip_prefix(symbol)?.strip_prefix(' ')?;
@@ -314,7 +342,7 @@ fn condition(text: &str, schema: &Schema) -> Option<Condition> {
         None if rest.trim().parse::<f64>().is_ok() => rest.trim().to_owned(),
         None => return None,
     };
-    make(column, op, value, lower)
+    make(column, op, value, read)
 }
 
 #[cfg(test)]
@@ -379,5 +407,40 @@ mod tests {
             Some(any)
         );
         assert_eq!(Filter::from_formula("[score] * 2 > 1", &schema), None);
+    }
+
+    #[test]
+    fn nested_columns_compare_json() {
+        let point = DataType::Struct(vec![Field::new("x", DataType::Int64, true)].into());
+        let schema = Schema::new(vec![
+            Field::new("point", point, true),
+            Field::new("name", DataType::Utf8, true),
+        ]);
+        let filter = Filter {
+            conditions: vec![
+                c("point", FilterOp::Equals, "{\"x\": 1}", false),
+                c("point", FilterOp::NotContains, "2", false),
+                c("point", FilterOp::StartsWith, "{", false),
+            ],
+            match_all: false,
+            exclude: false,
+        };
+        let text = filter.formula(&schema);
+        assert_eq!(
+            text,
+            "[point] = \"{\"\"x\"\": 1}\" OR not(contains(to_json([point]), \"2\")) \
+             OR starts_with(to_json([point]), \"{\")"
+        );
+        assert!(veta_core::expr::parse(&text, &schema).is_ok());
+        assert_eq!(Filter::from_formula(&text, &schema), Some(filter));
+        // JSON text only for nested columns, and only to search it.
+        assert_eq!(
+            Filter::from_formula("contains(to_json([name]), \"a\")", &schema),
+            None
+        );
+        assert_eq!(
+            Filter::from_formula("contains([point], \"a\")", &schema),
+            None
+        );
     }
 }

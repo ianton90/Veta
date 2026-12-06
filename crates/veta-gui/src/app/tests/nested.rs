@@ -725,3 +725,53 @@ fn add_and_remove_at_any_level() {
     let _ = app.update(Message::CommitEdit);
     assert!(cell(&app, row, "orders").unwrap().contains("note: gift}"));
 }
+
+#[test]
+fn filter_nested_columns_by_json() {
+    let dir = TempDir::new();
+    let path = dir.join("n.parquet");
+    fixtures::nested(&path);
+    let mut app = app_with(&[&path]);
+    let id = app.tabs[0].id;
+    let filter = |app: &mut App, message| {
+        let _ = app.update(Message::Step(StepMessage::Filter(message)));
+    };
+    let shown = |app: &App| {
+        let doc = app.workbook.get(id).unwrap();
+        app.tabs[0].grid.filter_counts(doc).map(|c| c.0)
+    };
+    let _ = app.update(Message::Grid(
+        id,
+        GridEvent::SelectColumns {
+            column: 1,
+            extend: false,
+        },
+    ));
+    let _ = app.update(Message::Action(Action::FilterRows));
+    // Not JSON of the column's type: the dialog says so.
+    filter(&mut app, FilterMessage::Value(0, "{x: 7}".into()));
+    filter(&mut app, FilterMessage::Apply);
+    assert!(step_dialog::<FilterDialog>(&app).is_some());
+    filter(
+        &mut app,
+        FilterMessage::Value(0, r#"{"y": 8, "x": 7}"#.into()),
+    );
+    filter(&mut app, FilterMessage::Apply);
+    assert!(app.dialog.is_none());
+    finish_filter(&mut app, id);
+    assert_eq!(shown(&app), Some(1));
+    assert_eq!(app.tabs[0].grid.value(0, 0), Some(Some("3")));
+
+    // Text tests search the JSON text.
+    let _ = app.update(Message::Action(Action::FilterRows));
+    filter(&mut app, FilterMessage::Column(0, "tags".into()));
+    filter(
+        &mut app,
+        FilterMessage::Op(0, crate::document::FilterOp::Contains),
+    );
+    filter(&mut app, FilterMessage::Value(0, "\"a\"".into()));
+    filter(&mut app, FilterMessage::Apply);
+    finish_filter(&mut app, id);
+    assert_eq!(shown(&app), Some(1));
+    assert_eq!(app.tabs[0].grid.value(0, 0), Some(Some("0")));
+}

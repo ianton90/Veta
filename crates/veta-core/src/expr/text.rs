@@ -1,5 +1,6 @@
 //! Text functions (decisions 84, 85): length, case, spaces, pieces,
-//! search, changes, joining and splitting, patterns, and reading dates.
+//! search, changes, joining and splitting, patterns, reading dates, and
+//! values as JSON.
 //!
 //! ```no_run
 //! # use veta_core::expr::{col, text};
@@ -710,6 +711,35 @@ pub fn to_datetime(x: impl Into<Expr>, format: &str) -> Expr {
         },
         vec![x.into()],
     )
+}
+
+/// `x` written as JSON text: `{"x": 1}` for a struct, `[1, 2]` for a list,
+/// `"a"` for text; null stays null. Text tests then search nested values
+/// (`contains(to_json([point]), "\"x\": 1")`).
+pub fn to_json(x: impl Into<Expr>) -> Expr {
+    Expr::call(ToJson, vec![x.into()])
+}
+
+#[derive(Debug)]
+struct ToJson;
+
+impl Function for ToJson {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(super::formula::call(self.name(), args))
+    }
+
+    fn name(&self) -> &str {
+        "to_json"
+    }
+
+    fn data_type(&self, _args: &[DataType]) -> Result<DataType> {
+        Ok(DataType::Utf8)
+    }
+
+    fn eval(&self, args: &[ArrayRef], _at: &Eval) -> Result<ArrayRef> {
+        let json = crate::display::values_json(args[0].as_ref())?;
+        Ok(Arc::new(StringArray::from(json)))
+    }
 }
 
 #[derive(Debug)]

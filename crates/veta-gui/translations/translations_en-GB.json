@@ -264,6 +264,7 @@
   "ST_DLG_FILTER_FORMULA_KEEPS": "Keeps the rows where it is TRUE.",
   "ST_DLG_FILTER_FORMULA_NOT_BOOL": "The formula gives {type}; a filter needs TRUE or FALSE.",
   "ST_DLG_FILTER_FORMULA_TITLE": "Filter rows by formula",
+  "ST_DLG_FILTER_JSON_VALUE": "JSON, e.g. [1, 2]",
   "ST_DLG_FILTER_KEEP_MATCHING": "Keep rows that match",
   "ST_DLG_FILTER_NOTE": "Values are read as the column's type. \"Aa\" matches text case-sensitively.",
   "ST_DLG_FILTER_TITLE": "Filter rows",

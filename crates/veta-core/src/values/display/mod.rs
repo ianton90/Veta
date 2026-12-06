@@ -37,10 +37,12 @@ pub fn format_batch(batch: &RecordBatch) -> Result<Vec<Vec<Option<String>>>> {
 /// One value as JSON text (for nested values: `{"x": 1}`, `[1, 2]`);
 /// `None` for null.
 pub fn value_json(array: &dyn Array, row: usize) -> Result<Option<String>> {
-    if array.is_null(row) {
-        return Ok(None);
-    }
-    let value = with_text_keys(array.slice(row, 1))?;
+    Ok(values_json(array.slice(row, 1).as_ref())?.pop().flatten())
+}
+
+/// Every value of `array` as JSON text, as [`value_json`].
+pub fn values_json(array: &dyn Array) -> Result<Vec<Option<String>>> {
+    let value = with_text_keys(arrow::array::make_array(array.to_data()))?;
     let schema = Arc::new(Schema::new(vec![Field::new(
         "v",
         value.data_type().clone(),
@@ -52,14 +54,20 @@ pub fn value_json(array: &dyn Array, row: usize) -> Result<Option<String>> {
         .build::<_, arrow::json::writer::LineDelimited>(Vec::new());
     writer.write(&batch)?;
     writer.finish()?;
-    let line = String::from_utf8(writer.into_inner()).unwrap_or_default();
-    // `{"v":<value>}` → `<value>`
-    let inner = line
-        .trim()
-        .strip_prefix("{\"v\":")
-        .and_then(|rest| rest.strip_suffix('}'))
-        .unwrap_or_default();
-    Ok(Some(inner.to_owned()))
+    let text = String::from_utf8(writer.into_inner()).unwrap_or_default();
+    // A line per value, `{"v":<value>}` → `<value>` (text in JSON has no
+    // line breaks).
+    Ok(text
+        .lines()
+        .enumerate()
+        .map(|(row, line)| {
+            let inner = line
+                .strip_prefix("{\"v\":")
+                .and_then(|rest| rest.strip_suffix('}'))
+                .unwrap_or_default();
+            array.is_valid(row).then(|| inner.to_owned())
+        })
+        .collect())
 }
 
 /// `data_type` with the keys of every map in it turned into text, as JSON
