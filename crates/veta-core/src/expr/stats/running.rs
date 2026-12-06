@@ -1,6 +1,8 @@
 //! Running and ranking statistics: a value per row that depends on the
 //! rows before it (`cum_sum`, `diff`, rolling windows) or on all of them
-//! (`rank`), computed over every row of the step's input.
+//! (`rank`), computed over every row of the step's input: running values
+//! carry their state from batch to batch, differences and rolling windows
+//! read the rows around each piece, ranks sort every value.
 
 use std::sync::Arc;
 
@@ -10,7 +12,7 @@ use arrow::row::{RowConverter, SortField};
 
 use super::super::math::numbers;
 use super::super::types::{cant_compare, decimals, is_decimal, whole};
-use super::super::{Eval, Function};
+use super::super::{Carry, Eval, Function, Pass};
 use super::across::Of;
 use crate::error::{Result, invalid};
 
@@ -52,59 +54,89 @@ impl Function for Cum {
         true
     }
 
+    fn pass(&self, _args: &[DataType]) -> Result<Pass> {
+        Ok(Pass::Running(Box::new(CumState {
+            of: self.of,
+            count: 0,
+            whole: None,
+            decimal: None,
+        })))
+    }
+
     fn eval(&self, args: &[ArrayRef], at: &Eval) -> Result<ArrayRef> {
+        let mut state = CumState {
+            of: self.of,
+            count: 0,
+            whole: None,
+            decimal: None,
+        };
+        state.next(args, at)
+    }
+}
+
+/// A running statistic so far, carried from batch to batch.
+struct CumState {
+    of: Of,
+    count: i64,
+    /// For whole numbers: `None` before the first value, `Some(None)`
+    /// after an overflow (no running value from there).
+    whole: Option<Option<i64>>,
+    decimal: Option<f64>,
+}
+
+impl Carry for CumState {
+    fn next(&mut self, args: &[ArrayRef], at: &Eval) -> Result<ArrayRef> {
         let x = &args[0];
-        let result: ArrayRef = match self.data_type(&[x.data_type().clone()])? {
-            DataType::Int64 if self.of == Of::Count => {
-                let mut count = 0;
+        let cum = Cum { of: self.of };
+        let of = self.of;
+        let result: ArrayRef = match cum.data_type(&[x.data_type().clone()])? {
+            DataType::Int64 if of == Of::Count => {
+                let count = &mut self.count;
                 Arc::new(
                     (0..x.len())
                         .map(|i| {
-                            count += x.is_valid(i) as i64;
-                            Some(count)
+                            *count += x.is_valid(i) as i64;
+                            Some(*count)
                         })
                         .collect::<Int64Array>(),
                 )
             }
             DataType::Int64 => {
-                // After an overflow there is no running value.
-                let mut so_far: Option<Option<i64>> = None;
-                let of = self.of;
+                let so_far = &mut self.whole;
                 Arc::new(
                     whole(x)?
                         .iter()
                         .map(|v| {
                             let v = v?;
-                            let next = match so_far {
+                            let next = match *so_far {
                                 None => Some(v),
                                 Some(acc) => acc.and_then(|acc| of.of_whole(&[acc, v])),
                             };
-                            so_far = Some(next);
+                            *so_far = Some(next);
                             next
                         })
                         .collect::<Int64Array>(),
                 )
             }
             _ => {
-                let mut so_far: Option<f64> = None;
-                let of = self.of;
+                let so_far = &mut self.decimal;
                 Arc::new(
                     decimals(x)?
                         .iter()
                         .map(|v| {
                             let v = v?;
-                            let next = match so_far {
+                            let next = match *so_far {
                                 None => v,
                                 Some(acc) => of.of_decimals(&[acc, v]).unwrap_or(f64::NAN),
                             };
-                            so_far = Some(next);
+                            *so_far = Some(next);
                             Some(next)
                         })
                         .collect::<Float64Array>(),
                 )
             }
         };
-        at.check(self.name(), args, &result)?;
+        at.check(cum.name(), args, &result)?;
         Ok(result)
     }
 }
@@ -142,6 +174,14 @@ impl Function for Diff {
 
     fn whole_column(&self) -> bool {
         true
+    }
+
+    /// Rows `n` above (or below, for a negative `n`) are enough.
+    fn pass(&self, _args: &[DataType]) -> Result<Pass> {
+        Ok(Pass::Window {
+            before: self.n.max(0) as usize,
+            after: self.n.min(0).unsigned_abs() as usize,
+        })
     }
 
     fn eval(&self, args: &[ArrayRef], _at: &Eval) -> Result<ArrayRef> {
@@ -306,6 +346,14 @@ impl Function for Rolling {
 
     fn whole_column(&self) -> bool {
         true
+    }
+
+    /// The `window - 1` rows above are enough.
+    fn pass(&self, _args: &[DataType]) -> Result<Pass> {
+        Ok(Pass::Window {
+            before: self.window.saturating_sub(1),
+            after: 0,
+        })
     }
 
     fn eval(&self, args: &[ArrayRef], at: &Eval) -> Result<ArrayRef> {

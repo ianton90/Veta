@@ -444,9 +444,14 @@ script (#196): the design agreed in #197, the methods reviewed in #198.
   its row. Operations over a whole column (totals such as
   `col("x").mean()`, running values, ranks, rolling windows) say so
   (`Function::whole_column`): before batches are evaluated, the step
-  computes them over all of its input, in pieces on all cores, and keeps
-  their results (one value, or one per row) for its input
-  (`Expr::prepare`); a lazy formula computes them once, on its first read.
+  computes them over all of its input (`Expr::prepare`) as their `Pass`
+  says, without holding their arguments whole: totals and correlations
+  merge a `Partial` per piece (on all cores), differences and rolling
+  windows evaluate each piece with the rows around it, running values
+  carry a state from batch to batch (`Carry`), and only ranks sort every
+  value at once. Results per row are kept as stored tables (on disk past
+  the memory budget); a lazy formula computes them once, on its first
+  read.
   Formula text (decision 95) is Excel's operators over the Rust function
   names: `expr::parse("IF([score] >= 5, \"pass\", \"fail\")", &schema)`
   gives an `Expr` that keeps its text, and `Expr::to_formula` writes any

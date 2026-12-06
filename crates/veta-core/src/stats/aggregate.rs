@@ -423,6 +423,11 @@ impl Aggregate {
             .map(|&(_, row)| row)
     }
 
+    /// The finite numbers seen (kept for quantiles).
+    pub(crate) fn into_values(self) -> Vec<f64> {
+        self.values
+    }
+
     /// The value of `stat`; the mode as its row (read by the caller).
     pub(crate) fn finish(&mut self, stat: Stat) -> StatValue {
         let null = || arrow::array::new_null_array(&self.data_type, 1);

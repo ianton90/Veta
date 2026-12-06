@@ -322,3 +322,62 @@ fn nested_values_equal_json_text() {
         assert!(less.and_then(|c| df.filter(c)).is_err());
     }
 }
+
+#[test]
+fn whole_column_in_pieces() {
+    // Past one piece (about a million rows) and many batches of 64K, so
+    // totals merge and windows reach across batches (#217).
+    let n: i64 = 1_100_000;
+    let df = frame(n).lazy();
+    let df = df
+        .apply_formula("running", stats::cum_sum(col("amount")), Invalid::Nan)
+        .unwrap()
+        .apply_formula("back", stats::diff(col("id"), 3), Invalid::Nan)
+        .unwrap()
+        .apply_formula("ahead", stats::diff(col("id"), -2), Invalid::Nan)
+        .unwrap()
+        .apply_formula("window", stats::rolling_sum(col("id"), 5), Invalid::Nan)
+        .unwrap()
+        .apply_formula("total", col("amount").sum(), Invalid::Nan)
+        .unwrap()
+        .apply_formula("spread", col("id").std(false), Invalid::Nan)
+        .unwrap()
+        .apply_formula("corr", stats::corr(col("id"), col("amount")), Invalid::Nan)
+        .unwrap();
+    let amounts: Vec<i64> = (0..n)
+        .map(|i| if i % 4 != 3 { i * 10 } else { 0 })
+        .collect();
+    let rows = [
+        0,
+        1,
+        2,
+        65_535,
+        65_536,
+        65_537,
+        1_048_575,
+        1_048_576,
+        n - 2,
+        n - 1,
+    ];
+    let pick = |column: &str| {
+        let values = ints(&df, column);
+        rows.map(|r| values[r as usize])
+    };
+    let prefix = |r: i64| amounts[..=r as usize].iter().sum::<i64>();
+    let running = rows.map(|r| (r % 4 != 3).then(|| prefix(r)));
+    assert_eq!(pick("running"), running);
+    assert_eq!(pick("back"), rows.map(|r| (r >= 3).then_some(3)));
+    assert_eq!(pick("ahead"), rows.map(|r| (r < n - 2).then_some(-2)));
+    let window = rows.map(|r| (r >= 4).then(|| (r - 4..=r).sum::<i64>()));
+    assert_eq!(pick("window"), window);
+    assert_eq!(ints(&df, "total")[0], Some(amounts.iter().sum()));
+    let decimal = |column: &str| {
+        let values = df.column(column).unwrap().values().unwrap();
+        values.as_primitive::<Float64Type>().value(0)
+    };
+    // Population standard deviation of 0..n.
+    let expected = ((n as f64 * n as f64 - 1.0) / 12.0).sqrt();
+    assert!((decimal("spread") - expected).abs() / expected < 1e-12);
+    // amount = 10 × id where not null: perfectly correlated.
+    assert!((decimal("corr") - 1.0).abs() < 1e-12);
+}

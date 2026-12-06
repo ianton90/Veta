@@ -1,8 +1,10 @@
 //! The trait every operation of an expression implements, and what it is
 //! evaluated with.
 
+use std::any::Any;
 use std::fmt;
 use std::ops::Range;
+use std::sync::Arc;
 
 use arrow::array::{Array, ArrayRef, Float64Array};
 use arrow::datatypes::DataType;
@@ -32,6 +34,12 @@ pub(crate) trait Function: fmt::Debug + Send + Sync {
         false
     }
 
+    /// How a whole-column operation goes over the step's input, for
+    /// arguments of `args` types (see [`Pass`]).
+    fn pass(&self, _args: &[DataType]) -> Result<Pass> {
+        Ok(Pass::All)
+    }
+
     /// For a condition, over row groups (`rows`) whose arguments are
     /// `args`: where it may hold, and where it surely does (see
     /// [`super::prune`]). `None` when it can't tell.
@@ -44,6 +52,52 @@ pub(crate) trait Function: fmt::Debug + Send + Sync {
     fn formula(&self, _args: &[String]) -> Option<String> {
         None
     }
+}
+
+/// How a whole-column operation is computed over every row without
+/// holding all of its arguments (#217).
+pub(crate) enum Pass {
+    /// [`Function::eval`] over every row at once (ranks, which sort them).
+    All,
+    /// [`Function::eval`] piece by piece: each row's value depends only on
+    /// the rows up to `before` above it and `after` below (differences,
+    /// rolling windows).
+    Window { before: usize, after: usize },
+    /// One value: a [`Partial`] per piece, merged in order.
+    Total(Arc<dyn Fn() -> Result<Box<dyn Partial>> + Send + Sync>),
+    /// A value per row, carrying a state from each batch to the next
+    /// (running totals).
+    Running(Box<dyn Carry>),
+}
+
+/// A total over some rows, merged with the totals of the rows after.
+pub(crate) trait Partial: Send + Any {
+    /// Adds the arguments' values for the next rows, from row
+    /// `first_row`.
+    fn add(&mut self, args: &[ArrayRef], first_row: usize) -> Result<()>;
+
+    /// Adds what `later` (made by the same function, over the rows after)
+    /// counted.
+    fn merge(&mut self, later: Box<dyn Partial>) -> Result<()>;
+
+    /// The total: an array of one value.
+    fn finish(self: Box<Self>) -> Result<ArrayRef>;
+
+    fn into_any(self: Box<Self>) -> Box<dyn Any>;
+}
+
+/// `later` as the partial type `T`.
+pub(crate) fn downcast<T: 'static>(later: Box<dyn Partial>) -> Result<Box<T>> {
+    later
+        .into_any()
+        .downcast::<T>()
+        .map_err(|_| invalid!(ComputeFirst))
+}
+
+/// A running value, batch after batch in row order.
+pub(crate) trait Carry: Send {
+    /// The values for the batch's rows (`at` says which).
+    fn next(&mut self, args: &[ArrayRef], at: &Eval) -> Result<ArrayRef>;
 }
 
 /// What an expression is evaluated over.
