@@ -88,6 +88,10 @@ pub(crate) trait Partial: Send + Any {
     /// counted.
     fn merge(&mut self, later: Box<dyn Partial>) -> Result<()>;
 
+    /// Reports the work of [`Self::finish`] to `progress`, which can
+    /// cancel it (sorting quantiles' numbers on disk).
+    fn set_progress(&mut self, _progress: &crate::plan::Progress) {}
+
     /// The total: an array of one value.
     fn finish(self: Box<Self>) -> Result<ArrayRef>;
 

@@ -10,7 +10,7 @@ use arrow::datatypes::{DataType, Field, Float64Type, Schema, SchemaRef};
 use arrow::record_batch::RecordBatch;
 
 use super::aggregate::Interpolation;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::plan::store::Spool;
 use crate::transforms::sort::{Sort, SortKey, sort_spool};
 
@@ -72,48 +72,83 @@ impl Numbers {
         Ok(())
     }
 
-    /// The `q` quantile (0 to 1), taken between values as `how` says;
-    /// `None` without numbers.
-    pub(crate) fn quantile(&mut self, q: f64, how: Interpolation) -> Result<Option<f64>> {
+    /// Whether they are sorted on disk (more than fit memory, once
+    /// [`Self::sort`] ran).
+    pub(crate) fn on_disk(&self) -> bool {
+        self.sorted.is_some()
+    }
+
+    /// Gets them ready for quantiles: back in memory when few enough,
+    /// else sorted on disk once. `progress` gets the fraction sorted and
+    /// returns `false` to cancel.
+    pub(crate) fn sort(&mut self, progress: &mut dyn FnMut(f32) -> bool) -> Result<()> {
         let Some(stored) = &self.stored else {
-            return Ok(quantile(&mut self.memory, q, how));
+            return Ok(());
         };
+        if self.sorted.is_some() {
+            return Ok(());
+        }
         if self.len() * size_of::<f64>() <= crate::memory::work_limit() {
-            // Few enough to pick from in memory: back there.
             let all = stored.read(0..stored.num_rows())?;
             self.memory.extend_from_slice(floats(&all));
             self.stored = None;
-            return Ok(quantile(&mut self.memory, q, how));
+            return Ok(());
         }
+        let mut all = stored.clone();
+        all.push(batch(self.memory.clone())?)?;
+        let sort = Sort {
+            keys: vec![SortKey {
+                column: "x".into(),
+                descending: false,
+                nulls_first: false,
+            }],
+        };
+        let total = all.num_rows().max(1) as f32;
+        let mut sorted = Spool::new(schema());
+        // Putting them in buckets is half the work, sorting them the rest.
+        for part in sort_spool(&sort, &all, &mut |f| progress(f / 2.0))? {
+            sorted.push(part?)?;
+            if !progress(0.5 + sorted.num_rows() as f32 / total / 2.0) {
+                return Err(Error::Cancelled);
+            }
+        }
+        sorted.store()?;
+        self.sorted = Some(sorted);
+        Ok(())
+    }
+
+    /// The `q` quantile (0 to 1), taken between values as `how` says;
+    /// `None` without numbers.
+    pub(crate) fn quantile(&mut self, q: f64, how: Interpolation) -> Result<Option<f64>> {
+        self.sort(&mut |_| true)?;
+        let Some(sorted) = &self.sorted else {
+            return Ok(quantile(&mut self.memory, q, how));
+        };
         let last = self.len() - 1;
         let at = q.clamp(0.0, 1.0) * last as f64;
         let (low, high) = (at.floor() as usize, at.ceil() as usize);
-        let sorted = self.sorted()?;
         let pair = sorted.read(low..high + 1)?;
         let pair = floats(&pair);
         Ok(Some(between(pair[0], pair[pair.len() - 1], at, low, how)))
     }
 
-    /// All the numbers, sorted on disk.
-    fn sorted(&mut self) -> Result<&Spool> {
-        if self.sorted.is_none() {
-            let mut all = self.stored.clone().unwrap_or_else(|| Spool::new(schema()));
-            all.push(batch(self.memory.clone())?)?;
-            let sort = Sort {
-                keys: vec![SortKey {
-                    column: "x".into(),
-                    descending: false,
-                    nulls_first: false,
-                }],
-            };
-            let mut sorted = Spool::new(schema());
-            for part in sort_spool(&sort, &all, &mut |_| true)? {
-                sorted.push(part?)?;
-            }
-            sorted.store()?;
-            self.sorted = Some(sorted);
+    /// Every number, after [`Self::sort`]: in memory (in no order), or
+    /// read from disk in order, a batch at a time.
+    pub(crate) fn for_each(&self, f: &mut dyn FnMut(&[f64])) -> Result<()> {
+        let Some(sorted) = &self.sorted else {
+            f(&self.memory);
+            return Ok(());
+        };
+        const BATCH: usize = 64 * 1024;
+        for start in (0..sorted.num_rows()).step_by(BATCH) {
+            f(floats(&sorted.read(start..start + BATCH)?));
         }
-        Ok(self.sorted.as_ref().expect("just sorted"))
+        Ok(())
+    }
+
+    /// The numbers in memory, after [`Self::sort`] left them there.
+    pub(crate) fn into_memory(self) -> Option<Vec<f64>> {
+        (self.stored.is_none()).then_some(self.memory)
     }
 }
 
@@ -218,8 +253,25 @@ mod tests {
         }
         assert!(pieces.stored.is_some());
         assert_eq!(pieces.len(), xs.len());
+        let mut sorted = Vec::new();
+        let (mut calls, mut cancel) = (0, |_: f32| false);
+        assert!(matches!(
+            pieces.clone().sort(&mut cancel),
+            Err(Error::Cancelled)
+        ));
+        pieces
+            .sort(&mut |_| {
+                calls += 1;
+                true
+            })
+            .unwrap();
+        assert!(calls > 1 && pieces.on_disk());
+        pieces
+            .for_each(&mut |xs| sorted.extend_from_slice(xs))
+            .unwrap();
+        assert!(sorted.is_sorted_by(|a, b| a.total_cmp(b).is_le()));
+        assert_eq!(sorted.len(), xs.len());
         let got = quantiles(&mut pieces);
-        assert!(pieces.sorted.is_some());
         limits.set(None);
         assert!(same(&got, &expected), "{got:?}\n{expected:?}");
 

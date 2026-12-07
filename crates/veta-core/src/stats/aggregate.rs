@@ -14,6 +14,7 @@ use super::distinct::{Identity, for_each_hash};
 use super::full::{PARTS, count_parts, into_parts};
 use super::numbers::Numbers;
 use crate::error::{Result, invalid};
+use crate::plan::Progress;
 
 /// A statistic of a column.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -201,6 +202,8 @@ pub(crate) struct Aggregate {
     distinct: Option<Distinct>,
     /// For the mode: each value's count and first row, by hash.
     counts: Option<HashMap<u64, (u64, u64), BuildHasherDefault<Identity>>>,
+    /// Reports sorting the numbers on disk, and can cancel it.
+    progress: Option<Progress>,
 }
 
 impl Aggregate {
@@ -240,6 +243,7 @@ impl Aggregate {
             converter,
             distinct: needs.distinct.then(|| Distinct::Set(HashSet::default())),
             counts: needs.counts.then(HashMap::default),
+            progress: None,
         })
     }
 
@@ -384,8 +388,17 @@ impl Aggregate {
         variance_of(self.n, self.m2, sample)
     }
 
+    /// Reports sorting its numbers on disk (for quantiles of more than
+    /// fit memory) to `progress`, which can cancel it.
+    pub(crate) fn set_progress(&mut self, progress: &Progress) {
+        self.progress = Some(progress.clone());
+    }
+
     /// The `q` quantile, taken as `how` says.
     pub(crate) fn quantile(&mut self, q: f64, how: Interpolation) -> Result<Option<f64>> {
+        if let Some(progress) = &self.progress {
+            self.values.sort(&mut |f| progress.set_fraction(f))?;
+        }
         self.values.quantile(q, how)
     }
 

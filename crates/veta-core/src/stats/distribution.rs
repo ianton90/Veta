@@ -4,6 +4,7 @@
 use serde::Serialize;
 
 use super::sample::quantile;
+use crate::error::Result;
 
 /// Bars of the histogram.
 pub const HISTOGRAM_BINS: usize = 20;
@@ -42,47 +43,97 @@ pub(super) fn distribution(
     estimated: bool,
     range: Option<(f64, f64)>,
 ) -> Option<Distribution> {
-    let (first, last) = (*sorted.first()?, *sorted.last()?);
-    let (low, high) = range.unwrap_or((first, last));
-    let width = high - low;
-    if width.is_nan() || width <= 0.0 || !width.is_finite() {
-        return None;
-    }
-    let bin =
-        |x: f64, bins: usize| (((x - low).max(0.0) / width * bins as f64) as usize).min(bins - 1);
-    let scale = total as f64 / sorted.len() as f64;
-    let mut bins = vec![0u64; HISTOGRAM_BINS];
-    let mut fine = vec![0f64; FINE_BINS];
-    for &x in sorted {
-        bins[bin(x, HISTOGRAM_BINS)] += 1;
-        fine[bin(x, FINE_BINS)] += 1.0;
-    }
-    let bins = bins
-        .into_iter()
-        .map(|n| (n as f64 * scale).round() as u64)
-        .collect();
+    let extremes = (*sorted.first()?, *sorted.last()?);
     let quartiles = [
         quantile(sorted, 0.25)?,
         quantile(sorted, 0.5)?,
         quantile(sorted, 0.75)?,
     ];
-    let density = smooth(sorted, &fine, low, width, quartiles);
-    Some(Distribution {
+    let mut each = |f: &mut dyn FnMut(&[f64])| -> Result<()> {
+        f(sorted);
+        Ok(())
+    };
+    let values = Values {
+        each: &mut each,
+        len: sorted.len(),
+        extremes,
+        quartiles,
+    };
+    shape(values, total, estimated, range).ok().flatten()
+}
+
+/// Hands each batch of values, in order, to the function given.
+pub(super) type Each<'a> = &'a mut dyn FnMut(&mut dyn FnMut(&[f64])) -> Result<()>;
+
+/// Sorted values read a batch at a time by `each`, with what is known of
+/// them.
+pub(super) struct Values<'a> {
+    pub(super) each: Each<'a>,
+    pub(super) len: usize,
+    /// The first and last.
+    pub(super) extremes: (f64, f64),
+    pub(super) quartiles: [f64; 3],
+}
+
+/// [`distribution`] of values that may not fit memory, read in order
+/// three times.
+pub(super) fn shape(
+    values: Values<'_>,
+    total: u64,
+    estimated: bool,
+    range: Option<(f64, f64)>,
+) -> Result<Option<Distribution>> {
+    let Values {
+        each,
+        len,
+        extremes: (first, last),
+        quartiles,
+    } = values;
+    if len == 0 {
+        return Ok(None);
+    }
+    let (low, high) = range.unwrap_or((first, last));
+    let width = high - low;
+    if width.is_nan() || width <= 0.0 || !width.is_finite() {
+        return Ok(None);
+    }
+    let bin =
+        |x: f64, bins: usize| (((x - low).max(0.0) / width * bins as f64) as usize).min(bins - 1);
+    let scale = total as f64 / len as f64;
+    let mut bins = vec![0u64; HISTOGRAM_BINS];
+    let mut fine = vec![0f64; FINE_BINS];
+    let mut sum = 0.0;
+    each(&mut |xs| {
+        for &x in xs {
+            bins[bin(x, HISTOGRAM_BINS)] += 1;
+            fine[bin(x, FINE_BINS)] += 1.0;
+            sum += x;
+        }
+    })?;
+    let n = len as f64;
+    let mean = sum / n;
+    let mut squares = 0.0;
+    each(&mut |xs| squares += xs.iter().map(|x| (x - mean).powi(2)).sum::<f64>())?;
+    let sd = (squares / (n - 1.0).max(1.0)).sqrt();
+    let bins = bins
+        .into_iter()
+        .map(|n| (n as f64 * scale).round() as u64)
+        .collect();
+    let density = smooth(n, sd, &fine, low, width, quartiles);
+    Ok(Some(Distribution {
         low,
         high,
         bins,
         density,
         quartiles,
         estimated,
-    })
+    }))
 }
 
-/// A Gaussian kernel density from the fine bins, bandwidth by Silverman's
-/// rule, scaled so its peak is 1.
-fn smooth(sorted: &[f64], fine: &[f64], low: f64, width: f64, quartiles: [f64; 3]) -> Vec<f64> {
-    let n = sorted.len() as f64;
-    let mean = sorted.iter().sum::<f64>() / n;
-    let sd = (sorted.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / (n - 1.0).max(1.0)).sqrt();
+/// A Gaussian kernel density from the fine bins of `n` values with
+/// standard deviation `sd`, bandwidth by Silverman's rule, scaled so its
+/// peak is 1.
+fn smooth(n: f64, sd: f64, fine: &[f64], low: f64, width: f64, quartiles: [f64; 3]) -> Vec<f64> {
     let spread = match (quartiles[2] - quartiles[0]) / 1.34 {
         iqr if iqr > 0.0 => sd.min(iqr),
         _ => sd,

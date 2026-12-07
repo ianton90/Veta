@@ -1,7 +1,8 @@
 //! Statistics computed in full ([`StatsOptions::exact`](super::StatsOptions)):
 //! one column at a time, every value is hashed (distinct values and, when
 //! asked for, how often each is there) and every number kept for the
-//! quartiles. One column at a time keeps memory to what that column needs.
+//! quartiles (on disk past the memory budget, decision 105). One column at
+//! a time keeps memory to what that column needs.
 
 use std::collections::{HashMap, HashSet};
 use std::hash::BuildHasherDefault;
@@ -14,6 +15,7 @@ use arrow::row::{RowConverter, SortField};
 
 use super::accumulator::as_numbers;
 use super::distinct::{Identity, for_each_hash};
+use super::numbers::Numbers;
 use crate::error::{Result, invalid};
 use crate::frame::DataFrame;
 
@@ -25,8 +27,9 @@ pub(super) struct Full {
     /// The most frequent values as (a row holding it, count), when asked
     /// for.
     pub(super) most_frequent: Vec<(u64, u64)>,
-    /// Every finite value as a float (numbers and times), in no order.
-    pub(super) values: Vec<f64>,
+    /// Every finite value as a float (numbers and times), in no order;
+    /// on disk when many.
+    pub(super) values: Numbers,
 }
 
 /// A value's count and the first row it is in.
@@ -124,7 +127,7 @@ pub(super) fn full_column(
     });
     let mut parts = vec![Vec::new(); PARTS];
     let mut counts = Counts::default();
-    let mut values = Vec::new();
+    let mut values = Numbers::default();
     let mut done = 0;
     for piece in pieces {
         let (seen, piece_values, n) = piece?;
@@ -138,7 +141,7 @@ pub(super) fn full_column(
                 }
             }
         }
-        values.extend(piece_values);
+        values.extend_from_slice(&piece_values)?;
         done += n;
         if !progress(done as f32 / total as f32) {
             return Err(crate::error::Error::Cancelled);

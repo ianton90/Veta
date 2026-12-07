@@ -77,6 +77,9 @@ impl DataFrame {
                 mine.merge(theirs)?;
             }
         }
+        if let Some(progress) = &self.progress {
+            whole.iter_mut().for_each(|a| a.set_progress(progress));
+        }
         Ok(whole)
     }
 

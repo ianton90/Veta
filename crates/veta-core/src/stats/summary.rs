@@ -281,10 +281,13 @@ impl StatsJob {
         let mut stats = Vec::with_capacity(accumulators.len());
         for (k, acc) in accumulators.into_iter().enumerate() {
             let column = [acc.column.clone()];
+            // Reading the column is most of its pass; sorting its numbers on
+            // disk, when they don't fit memory, the rest.
+            let mut column_progress = |f: f32| progress((1.0 + k as f32 + f) / passes);
             let full = match options.exact && (acc.hashable() || acc.numeric()) {
                 true => {
                     let top = if options.top_values { TOP_VALUES } else { 0 };
-                    let mut column_progress = |f: f32| progress((1.0 + k as f32 + f) / passes);
+                    let mut reading = |f: f32| column_progress(0.8 * f);
                     Some(full_column(
                         &self.frame,
                         0..rows,
@@ -292,13 +295,14 @@ impl StatsJob {
                         acc.hashable().then(|| acc.data_type().clone()),
                         top,
                         acc.numeric(),
-                        &mut column_progress,
+                        &mut reading,
                     )?)
                 }
                 false => None,
             };
             // The most frequent values, read back from a row holding each.
-            let (mut column_stats, top) = acc.finish(full);
+            let mut sorting = |f: f32| column_progress(0.8 + 0.2 * f);
+            let (mut column_stats, top) = acc.finish(full, &mut sorting)?;
             for (row, count) in top {
                 let row = row as usize;
                 let batch = self.frame.rows(row..row + 1)?;
@@ -356,7 +360,7 @@ pub(crate) fn quick_stats(
             acc.update_extremes(&extremes).ok()?;
         }
     }
-    let (mut stats, _) = acc.finish(None);
+    let (mut stats, _) = acc.finish(None, &mut |_| true).ok()?;
     stats.count = groups.iter().map(|g| g.num_rows() as u64).sum();
     stats.nulls = nulls.iter().flatten().sum();
     stats.distinct = None;
@@ -642,5 +646,39 @@ mod tests {
         assert!(full[3].max.is_none(), "booleans have no range");
         // Written without statistics.
         assert!(quick("score").is_none());
+    }
+
+    /// Exact statistics of more numbers than fit memory sort them on disk
+    /// and give what they give in memory; the sort can be cancelled.
+    #[test]
+    fn exact_statistics_on_disk() {
+        let options = StatsOptions {
+            exact: true,
+            distribution: true,
+            ..StatsOptions::default()
+        };
+        let run = |progress: &mut dyn FnMut(f32) -> bool| {
+            StatsJob::new(pipeline(200_000), vec!["id".into()])
+                .unwrap()
+                .with_options(options)
+                .run(progress)
+        };
+        let limits = crate::memory::TestLimits::new(None);
+        let in_memory = run(&mut |_| true).unwrap();
+        limits.set(Some((64 * 1024, 16 * 1024)));
+        let on_disk = run(&mut |_| true).unwrap();
+        // Cancelled once the column is read, while its numbers are sorted.
+        let cancelled = run(&mut |f| f < 0.95);
+        drop(limits);
+        assert!(matches!(cancelled, Err(Error::Cancelled)));
+        let (a, b) = (&in_memory[0], &on_disk[0]);
+        let quartiles =
+            |q: &Quartiles| [&q.low, &q.median, &q.high].map(|v| float(&Some(v.clone())));
+        assert_eq!(
+            quartiles(a.quartiles.as_ref().unwrap()),
+            quartiles(b.quartiles.as_ref().unwrap())
+        );
+        assert_eq!(a.distribution, b.distribution);
+        assert!(b.distribution.is_some());
     }
 }

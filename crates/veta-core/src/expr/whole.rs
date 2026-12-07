@@ -237,6 +237,9 @@ impl Over<'_> {
                 total.merge(part)?;
             }
         }
+        if let Some(progress) = self.progress {
+            total.set_progress(progress);
+        }
         total.finish()
     }
 

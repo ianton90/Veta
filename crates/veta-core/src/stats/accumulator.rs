@@ -9,8 +9,9 @@ use arrow::compute::{SortOptions, cast};
 use arrow::datatypes::{DataType, TimeUnit};
 use arrow::row::{RowConverter, SortField};
 
+use super::Interpolation;
 use super::distinct::{Distinct, insert_hashes};
-use super::distribution::distribution;
+use super::distribution::{Values, distribution, shape};
 use super::full::Full;
 use super::sample::{Sample, quantile, quantile_unsorted};
 use super::{ColumnStats, Quartiles, StatsOptions, TOP_VALUES, TextLengths};
@@ -258,7 +259,13 @@ impl Accumulator {
     /// (a row holding it, count), for the caller to read (none when no
     /// value is there twice). In exact mode `full` is the column's full
     /// pass.
-    pub(super) fn finish(mut self, full: Option<Full>) -> (ColumnStats, Vec<(u64, u64)>) {
+    /// `progress` gets the fraction of the numbers sorted on disk, when
+    /// they are, and returns `false` to cancel.
+    pub(super) fn finish(
+        mut self,
+        full: Option<Full>,
+        progress: &mut dyn FnMut(f32) -> bool,
+    ) -> Result<(ColumnStats, Vec<(u64, u64)>)> {
         let top = if self.options.top_values {
             TOP_VALUES
         } else {
@@ -289,26 +296,6 @@ impl Accumulator {
                 std_dev.and_then(|s| duration_value(s, &self.data_type).ok()),
             ),
         };
-        // Quartiles (and the distribution) from every value in exact mode,
-        // else from the sample.
-        let (mut values, seen, sorted) = match full {
-            Some(full) => {
-                let seen = full.values.len() as u64;
-                (full.values, seen, false)
-            }
-            None => {
-                let (values, seen) = self.sample.take().map(Sample::finish).unwrap_or_default();
-                (values, seen, true)
-            }
-        };
-        let sampled = seen > values.len() as u64;
-        let want_distribution = self.options.distribution && self.moments != Moments::None;
-        let sorted = sorted || {
-            if want_distribution {
-                values.sort_unstable_by(f64::total_cmp);
-            }
-            want_distribution
-        };
         let number = |v: &Option<ArrayRef>| -> Option<f64> {
             let v = v.as_ref()?;
             let v = match self.moments {
@@ -319,18 +306,68 @@ impl Accumulator {
             Some(v.as_primitive::<arrow::datatypes::Float64Type>().value(0))
         };
         let range = number(&self.min).zip(number(&self.max));
-        let distribution = want_distribution
-            .then(|| distribution(&values, seen, sampled, range))
-            .flatten();
+        let want_distribution = self.options.distribution && self.moments != Moments::None;
+        // Quartiles (and the distribution) from every value in exact mode
+        // (sorted on disk when they don't fit memory), else from the sample.
+        let mut numbers = full.map(|full| full.values);
+        if let Some(numbers) = &mut numbers {
+            numbers.sort(progress)?;
+        }
+        let ([low, median, high], distribution, sampled) = match numbers {
+            Some(mut numbers) if numbers.on_disk() => {
+                let mut at = |q| numbers.quantile(q, Interpolation::Linear);
+                let quartiles = [at(0.25)?, at(0.5)?, at(0.75)?];
+                let extremes = at(0.0)?.zip(at(1.0)?);
+                let distribution = match (want_distribution, extremes, quartiles) {
+                    (true, Some(extremes), [Some(a), Some(b), Some(c)]) => {
+                        let len = numbers.len();
+                        let mut each = |f: &mut dyn FnMut(&[f64])| numbers.for_each(f);
+                        let values = Values {
+                            each: &mut each,
+                            len,
+                            extremes,
+                            quartiles: [a, b, c],
+                        };
+                        shape(values, len as u64, false, range)?
+                    }
+                    _ => None,
+                };
+                (quartiles, distribution, false)
+            }
+            numbers => {
+                let (mut values, seen, sorted) = match numbers {
+                    Some(numbers) => {
+                        let values = numbers.into_memory().unwrap_or_default();
+                        let seen = values.len() as u64;
+                        (values, seen, false)
+                    }
+                    None => {
+                        let (values, seen) =
+                            self.sample.take().map(Sample::finish).unwrap_or_default();
+                        (values, seen, true)
+                    }
+                };
+                let sampled = seen > values.len() as u64;
+                let sorted = sorted || {
+                    if want_distribution {
+                        values.sort_unstable_by(f64::total_cmp);
+                    }
+                    want_distribution
+                };
+                let distribution = want_distribution
+                    .then(|| distribution(&values, seen, sampled, range))
+                    .flatten();
+                let mut at = |p: f64| match sorted {
+                    true => quantile(&values, p),
+                    false => quantile_unsorted(&mut values, p),
+                };
+                ([at(0.25), at(0.5), at(0.75)], distribution, sampled)
+            }
+        };
         let value = |x: f64| match self.moments {
             Moments::Temporal => temporal_value(x, &self.data_type).ok(),
             _ => Some(float_value(x)),
         };
-        let mut at = |p: f64| match sorted {
-            true => quantile(&values, p),
-            false => quantile_unsorted(&mut values, p),
-        };
-        let (low, median, high) = (at(0.25), at(0.5), at(0.75));
         let quartiles = (|| {
             Some(Quartiles {
                 low: value(low?)?,
@@ -361,7 +398,7 @@ impl Accumulator {
             top_estimated: sampled_counts && !most_frequent.is_empty(),
             column: self.column,
         };
-        (stats, most_frequent)
+        Ok((stats, most_frequent))
     }
 }
 

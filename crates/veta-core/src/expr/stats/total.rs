@@ -177,6 +177,10 @@ impl Partial for TotalPart {
         self.aggregate.merge(later.aggregate)
     }
 
+    fn set_progress(&mut self, progress: &crate::plan::Progress) {
+        self.aggregate.set_progress(progress);
+    }
+
     fn finish(mut self: Box<Self>) -> Result<ArrayRef> {
         if self.to == DataType::Null {
             return Ok(new_null_array(&DataType::Null, 1));
