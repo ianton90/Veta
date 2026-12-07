@@ -232,6 +232,20 @@ pub(super) enum Ranking {
     Percent,
 }
 
+impl Ranking {
+    /// The rank of a value in places `first..=last` (from 1) of `n`.
+    fn place(self, first: usize, last: usize, n: usize) -> f64 {
+        match self {
+            Ranking::Min => first as f64,
+            Ranking::Average => (first + last) as f64 / 2.0,
+            Ranking::Percent => match n > 1 {
+                true => (first as f64 - 1.0) / (n as f64 - 1.0),
+                false => 0.0,
+            },
+        }
+    }
+}
+
 /// The place of each value, as [`Ranking`] says.
 #[derive(Debug)]
 pub(super) struct Rank(pub(super) Ranking);
@@ -267,6 +281,13 @@ impl Function for Rank {
         true
     }
 
+    fn pass(&self, _args: &[DataType]) -> Result<Pass> {
+        let ranking = self.0;
+        Ok(Pass::Sorted(Arc::new(move |first, last, n| {
+            ranking.place(first, last, n)
+        })))
+    }
+
     fn eval(&self, args: &[ArrayRef], _at: &Eval) -> Result<ArrayRef> {
         let x = &args[0];
         let t = x.data_type();
@@ -288,23 +309,14 @@ impl Function for Rank {
             }
             start = end;
         }
-        let n = order.len() as f64;
-        Ok(match self.0 {
-            Ranking::Min => Arc::new(Int64Array::from_iter(
-                places.into_iter().map(|p| p.map(|(first, _)| first as i64)),
-            )),
-            Ranking::Average => Arc::new(Float64Array::from_iter(
-                places
-                    .into_iter()
-                    .map(|p| p.map(|(first, last)| (first + last) as f64 / 2.0)),
-            )),
-            Ranking::Percent => Arc::new(Float64Array::from_iter(places.into_iter().map(|p| {
-                p.map(|(first, _)| match n > 1.0 {
-                    true => (first as f64 - 1.0) / (n - 1.0),
-                    false => 0.0,
-                })
-            }))),
-        })
+        let (ranking, n) = (self.0, order.len());
+        let ranks: ArrayRef = Arc::new(Float64Array::from_iter(
+            places
+                .into_iter()
+                .map(|p| p.map(|(first, last)| ranking.place(first, last, n))),
+        ));
+        let to = self.data_type(std::slice::from_ref(t))?;
+        Ok(arrow::compute::cast(&ranks, &to)?)
     }
 }
 

@@ -57,7 +57,7 @@ pub(crate) trait Function: fmt::Debug + Send + Sync {
 /// How a whole-column operation is computed over every row without
 /// holding all of its arguments (#217).
 pub(crate) enum Pass {
-    /// [`Function::eval`] over every row at once (ranks, which sort them).
+    /// [`Function::eval`] over every row at once.
     All,
     /// [`Function::eval`] piece by piece: each row's value depends only on
     /// the rows up to `before` above it and `after` below (differences,
@@ -68,7 +68,15 @@ pub(crate) enum Pass {
     /// A value per row, carrying a state from each batch to the next
     /// (running totals).
     Running(Box<dyn Carry>),
+    /// Each row's value from where its argument's value falls among all of
+    /// them, sorted (ranks): [`Function::eval`] when they fit memory, else
+    /// a sort on disk and `Place` for each run of equal values.
+    Sorted(Place),
 }
+
+/// The value for a value in places `first..=last` (from 1) of the `n`
+/// sorted values that aren't null.
+pub(crate) type Place = Arc<dyn Fn(usize, usize, usize) -> f64 + Send + Sync>;
 
 /// A total over some rows, merged with the totals of the rows after.
 pub(crate) trait Partial: Send + Any {

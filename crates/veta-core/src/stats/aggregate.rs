@@ -12,7 +12,7 @@ use arrow::row::{RowConverter, SortField};
 use super::accumulator::{as_numbers, extremes};
 use super::distinct::{Identity, for_each_hash};
 use super::full::{PARTS, count_parts, into_parts};
-use super::sample::quantile_unsorted;
+use super::numbers::Numbers;
 use crate::error::{Result, invalid};
 
 /// A statistic of a column.
@@ -62,33 +62,6 @@ pub enum Interpolation {
     Nearest,
     /// Halfway between them.
     Midpoint,
-}
-
-/// The `q` quantile (0 to 1) of `values`, in any order (reordered, not
-/// sorted).
-pub(crate) fn quantile(values: &mut [f64], q: f64, how: Interpolation) -> Option<f64> {
-    if how == Interpolation::Linear {
-        return quantile_unsorted(values, q);
-    }
-    let last = values.len().checked_sub(1)?;
-    let at = q.clamp(0.0, 1.0) * last as f64;
-    let (low, high) = (at.floor() as usize, at.ceil() as usize);
-    let (_, &mut below, rest) = values.select_nth_unstable_by(low, f64::total_cmp);
-    let above = match high > low {
-        true => rest.iter().copied().fold(f64::INFINITY, f64::min),
-        false => below,
-    };
-    Some(match how {
-        Interpolation::Lower | Interpolation::Linear => below,
-        Interpolation::Higher => above,
-        Interpolation::Midpoint => (below + above) / 2.0,
-        Interpolation::Nearest => match (at - low as f64).total_cmp(&0.5) {
-            std::cmp::Ordering::Less => below,
-            std::cmp::Ordering::Greater => above,
-            std::cmp::Ordering::Equal if low % 2 == 0 => below,
-            std::cmp::Ordering::Equal => above,
-        },
-    })
 }
 
 /// The variance of `n` values whose squared deviations from their mean add
@@ -223,7 +196,7 @@ pub(crate) struct Aggregate {
     /// Compensated sum (Neumaier).
     sum: f64,
     carry: f64,
-    values: Vec<f64>,
+    values: Numbers,
     converter: Option<RowConverter>,
     distinct: Option<Distinct>,
     /// For the mode: each value's count and first row, by hash.
@@ -263,7 +236,7 @@ impl Aggregate {
             m4: 0.0,
             sum: 0.0,
             carry: 0.0,
-            values: Vec::new(),
+            values: Numbers::default(),
             converter,
             distinct: needs.distinct.then(|| Distinct::Set(HashSet::default())),
             counts: needs.counts.then(HashMap::default),
@@ -294,19 +267,19 @@ impl Aggregate {
         if numbers && let Some(floats) = as_numbers(array)? {
             let floats = floats.as_primitive::<Float64Type>();
             let finite: Vec<f64> = floats.iter().flatten().filter(|x| x.is_finite()).collect();
-            self.add_numbers(&finite);
+            self.add_numbers(&finite)?;
         }
         Ok(())
     }
 
-    fn add_numbers(&mut self, xs: &[f64]) {
+    fn add_numbers(&mut self, xs: &[f64]) -> Result<()> {
         if self.needs.sum {
             for &x in xs {
                 self.add_to_sum(x);
             }
         }
         if self.needs.values {
-            self.values.extend_from_slice(xs);
+            self.values.extend_from_slice(xs)?;
         }
         if self.needs.moments > 0 && !xs.is_empty() {
             // The batch's moments in two passes, then combined.
@@ -323,6 +296,7 @@ impl Aggregate {
             }
             self.combine(xs.len() as u64, mean, m2, m3, m4);
         }
+        Ok(())
     }
 
     /// Adds `n` numbers with mean `mean` and sums of powers of deviations
@@ -355,7 +329,7 @@ impl Aggregate {
     }
 
     /// Adds what `other` (the same column, the rows after) counted.
-    pub(crate) fn merge(&mut self, other: Aggregate) {
+    pub(crate) fn merge(&mut self, other: Aggregate) -> Result<()> {
         self.rows += other.rows;
         self.nulls += other.nulls;
         if self.needs.extremes {
@@ -368,7 +342,7 @@ impl Aggregate {
             self.add_to_sum(other.sum);
             self.carry += other.carry;
         }
-        self.values.extend(other.values);
+        self.values.append(other.values)?;
         self.combine(other.n, other.mean, other.m2, other.m3, other.m4);
         if let Some(Distinct::Set(mine)) = &mut self.distinct {
             let mut parts = vec![Vec::new(); PARTS];
@@ -393,6 +367,7 @@ impl Aggregate {
                 entry.1 = entry.1.min(row);
             }
         }
+        Ok(())
     }
 
     fn add_to_sum(&mut self, x: f64) {
@@ -410,8 +385,8 @@ impl Aggregate {
     }
 
     /// The `q` quantile, taken as `how` says.
-    pub(crate) fn quantile(&mut self, q: f64, how: Interpolation) -> Option<f64> {
-        quantile(&mut self.values, q, how)
+    pub(crate) fn quantile(&mut self, q: f64, how: Interpolation) -> Result<Option<f64>> {
+        self.values.quantile(q, how)
     }
 
     /// The row of the mode (the most frequent value, the first of equals).
@@ -424,14 +399,14 @@ impl Aggregate {
     }
 
     /// The finite numbers seen (kept for quantiles).
-    pub(crate) fn into_values(self) -> Vec<f64> {
+    pub(crate) fn into_numbers(self) -> Numbers {
         self.values
     }
 
     /// The value of `stat`; the mode as its row (read by the caller).
-    pub(crate) fn finish(&mut self, stat: Stat) -> StatValue {
+    pub(crate) fn finish(&mut self, stat: Stat) -> Result<StatValue> {
         let null = || arrow::array::new_null_array(&self.data_type, 1);
-        match stat {
+        Ok(match stat {
             Stat::Len => StatValue::Count(self.rows),
             Stat::CountValues => StatValue::Count(self.rows - self.nulls),
             Stat::CountNulls => StatValue::Count(self.nulls),
@@ -451,14 +426,14 @@ impl Aggregate {
             Stat::Mean => StatValue::Number((self.n > 0).then_some(self.mean)),
             Stat::Var(sample) => StatValue::Number(self.variance(sample)),
             Stat::Std(sample) => StatValue::Number(self.variance(sample).map(f64::sqrt)),
-            Stat::Median => StatValue::Number(quantile_unsorted(&mut self.values, 0.5)),
-            Stat::Quantile(q) => StatValue::Number(quantile_unsorted(&mut self.values, q)),
+            Stat::Median => StatValue::Number(self.quantile(0.5, Interpolation::Linear)?),
+            Stat::Quantile(q) => StatValue::Number(self.quantile(q, Interpolation::Linear)?),
             Stat::Skew(sample) => StatValue::Number(skew_of(self.n, self.m2, self.m3, sample)),
             Stat::Kurtosis(sample) => {
                 StatValue::Number(kurtosis_of(self.n, self.m2, self.m4, sample))
             }
             Stat::Mode => StatValue::Number(self.mode_row().map(|r| r as f64)),
-        }
+        })
     }
 }
 
@@ -491,12 +466,12 @@ mod tests {
         for (i, chunk) in xs.chunks(77).enumerate() {
             let mut piece = Aggregate::new(needs, &DataType::Float64, "x").unwrap();
             piece.add(&numbers(chunk), (i * 77) as u64).unwrap();
-            pieces.merge(piece);
+            pieces.merge(piece).unwrap();
         }
         for stat in stats {
             let (a, b) = (
-                whole.finish(stat).as_number().unwrap(),
-                pieces.finish(stat).as_number().unwrap(),
+                whole.finish(stat).unwrap().as_number().unwrap(),
+                pieces.finish(stat).unwrap().as_number().unwrap(),
             );
             assert!(
                 (a - b).abs() < 1e-9 * a.abs().max(1.0),
@@ -522,7 +497,7 @@ mod tests {
             agg.add(&numbers(xs), 0).unwrap();
             stats
                 .iter()
-                .map(|&s| agg.finish(s).as_number().unwrap())
+                .map(|&s| agg.finish(s).unwrap().as_number().unwrap())
                 .collect::<Vec<_>>()
         };
         // scipy (population) and pandas (sample): var, skew, kurtosis.

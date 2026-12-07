@@ -3,13 +3,15 @@
 //! a sample for quantiles (sample.rs), the shape of the values
 //! (distribution.rs), and everything in full on request (full.rs).
 //! aggregate.rs: the statistics of the new core's `DataFrame`, each one
-//! computing only what it needs.
+//! computing only what it needs; numbers.rs: the numbers its quantiles
+//! are taken from, stored on disk when they are many.
 
 mod accumulator;
 mod aggregate;
 mod distinct;
 mod distribution;
 mod full;
+mod numbers;
 mod sample;
 mod summary;
 

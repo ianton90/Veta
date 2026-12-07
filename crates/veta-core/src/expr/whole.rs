@@ -3,31 +3,32 @@
 //! step's input, so they are computed first ([`Expr::prepare`]), going over
 //! it in pieces as each one's [`Pass`] says, so their arguments are never
 //! held whole (#217): totals are merged from pieces, windows read the rows
-//! around each piece, running values carry a state from batch to batch.
-//! Values per row are kept as stored tables, which go to disk past the
-//! memory budget. Evaluating a batch then takes their results for its
-//! rows.
+//! around each piece, running values carry a state from batch to batch,
+//! ranks sort on disk what doesn't fit memory ([`super::sorted`]). Values
+//! per row are kept as they come in stored tables ([`Spool`]), which go to
+//! disk past the memory budget. Evaluating a batch then takes their
+//! results for its rows.
 
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
 
-use arrow::array::{Array, ArrayRef};
-use arrow::compute::concat;
+use arrow::array::{Array, ArrayRef, UInt64Array};
+use arrow::compute::{cast, concat};
 use arrow::datatypes::{DataType, Field, Schema};
 use arrow::record_batch::{RecordBatch, RecordBatchOptions};
 
-use super::{Eval, Expr, Function, Invalid, Kind};
+use super::{Eval, Expr, Function, Invalid, Kind, Place, sorted};
 use crate::error::{Result, invalid};
-use crate::plan::store::Table;
+use crate::parallel::Ordered;
+use crate::plan::store::Spool;
 use crate::plan::{Node, Progress, Task};
-use crate::source::DataSource;
 
 /// A whole-column operation's result: one value, or one per input row.
 #[derive(Debug, Clone)]
 enum Values {
     One(ArrayRef),
-    Rows(Arc<Table>),
+    Rows(Arc<Spool>),
 }
 
 /// The results of an expression's whole-column operations over one input,
@@ -53,27 +54,10 @@ impl Prepared {
         match self.values.get(&key(function)) {
             None => Err(invalid!(ComputeFirst)),
             Some(Values::One(value)) => super::repeat(value, rows),
-            Some(Values::Rows(table)) => {
-                Ok(table.read(first_row..first_row + rows)?.column(0).clone())
+            Some(Values::Rows(spool)) => {
+                Ok(spool.read(first_row..first_row + rows)?.column(0).clone())
             }
         }
-    }
-
-    /// Keeps `function`'s values per row, in batches.
-    fn keep_rows(&mut self, function: &Arc<dyn Function>, parts: Vec<ArrayRef>) -> Result<()> {
-        let data_type = match parts.first() {
-            Some(part) => part.data_type().clone(),
-            None => DataType::Null,
-        };
-        let schema = Arc::new(Schema::new(vec![Field::new("v", data_type, true)]));
-        let batches = parts
-            .into_iter()
-            .filter(|p| !p.is_empty())
-            .map(|p| RecordBatch::try_new(schema.clone(), vec![p]))
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        let table = Table::new(schema, batches)?;
-        self.values.insert(key(function), Values::Rows(table));
-        Ok(())
     }
 }
 
@@ -126,31 +110,19 @@ impl Expr {
                 invalid,
                 progress,
                 prepared: &prepared,
+                to: function.data_type(&types)?,
             };
-            let out = match function.pass(&types)? {
-                super::Pass::All => Out::Values(pass.all()?),
+            let values = match function.pass(&types)? {
+                super::Pass::All => pass.one_or_rows(pass.all()?)?,
                 super::Pass::Window { before, after } => pass.windows(before, after)?,
-                super::Pass::Total(make) => Out::Values(pass.total(make)?),
+                super::Pass::Total(make) => Values::One(pass.total(make)?),
                 super::Pass::Running(carry) => pass.running(carry)?,
+                super::Pass::Sorted(place) => pass.sorted(place)?,
             };
-            match out {
-                // A total (or the value of a one-row input).
-                Out::Values(value) if value.len() == 1 => {
-                    prepared.values.insert(key(&function), Values::One(value));
-                }
-                Out::Values(value) => prepared.keep_rows(&function, vec![value])?,
-                Out::Parts(parts) => prepared.keep_rows(&function, parts)?,
-            }
+            prepared.values.insert(key(&function), values);
         }
         Ok(prepared)
     }
-}
-
-/// What a pass gives: values (one, or one per row), or values per row in
-/// parts.
-enum Out {
-    Values(ArrayRef),
-    Parts(Vec<ArrayRef>),
 }
 
 /// One whole-column operation computed over a step's input.
@@ -162,6 +134,8 @@ struct Over<'a> {
     invalid: Invalid,
     progress: Option<&'a Progress>,
     prepared: &'a Prepared,
+    /// The type of its result.
+    to: DataType,
 }
 
 impl Over<'_> {
@@ -191,13 +165,13 @@ impl Over<'_> {
 
     /// For each window of rows (in pieces on all cores), `each` with the
     /// arguments' values over `window` widened by `before` and `after`,
-    /// and that wider range; the results in row order.
+    /// and that wider range; the results piece by piece, in row order.
     fn over_windows<T: Send + 'static>(
         &self,
         before: usize,
         after: usize,
         each: impl Fn(Vec<ArrayRef>, Range<usize>, Range<usize>) -> Result<T> + Send + Sync + 'static,
-    ) -> Result<Vec<T>> {
+    ) -> Result<Ordered<Vec<T>>> {
         let positions = positions(self.args, self.input)?;
         let (args, prepared, invalid) = (
             self.args.to_vec(),
@@ -205,7 +179,7 @@ impl Over<'_> {
             self.invalid,
         );
         let rows = self.rows;
-        let pieces = self.input.windows_parallel(
+        Ok(self.input.windows_parallel(
             self.progress.map(|p| (p, Task::Computing)),
             move |input, window| {
                 let wide = window.start.saturating_sub(before)..(window.end + after).min(rows);
@@ -220,19 +194,15 @@ impl Over<'_> {
                 each(values, window, wide)
             },
             |out, _| Ok(out),
-        );
-        let mut all = Vec::new();
-        for piece in pieces {
-            all.extend(piece?);
-        }
-        Ok(all)
+        ))
     }
 
     /// Each row's value from the rows around it.
-    fn windows(&self, before: usize, after: usize) -> Result<Out> {
+    fn windows(&self, before: usize, after: usize) -> Result<Values> {
         let (function, invalid) = (self.function.clone(), self.invalid);
         let prepared = Arc::new(self.prepared.clone());
-        let parts = self.over_windows(before, after, move |args, window, wide| {
+        let mut kept = Kept::new(&self.to);
+        for piece in self.over_windows(before, after, move |args, window, wide| {
             let batch = empty(wide.len())?;
             let at = Eval {
                 batch: &batch,
@@ -243,8 +213,12 @@ impl Over<'_> {
             };
             let values = function.eval(&args, &at)?;
             Ok(values.slice(window.start - wide.start, window.len()))
-        })?;
-        self.rows_of(parts)
+        })? {
+            for values in piece? {
+                kept.push(values)?;
+            }
+        }
+        kept.finish()
     }
 
     /// A total merged from pieces.
@@ -253,42 +227,107 @@ impl Over<'_> {
         make: Arc<dyn Fn() -> Result<Box<dyn super::Partial>> + Send + Sync>,
     ) -> Result<ArrayRef> {
         let each = make.clone();
-        let parts = self.over_windows(0, 0, move |args, window, _| {
+        let mut total = make()?;
+        for piece in self.over_windows(0, 0, move |args, window, _| {
             let mut part = each()?;
             part.add(&args, window.start)?;
             Ok(part)
-        })?;
-        let mut total = make()?;
-        for part in parts {
-            total.merge(part)?;
+        })? {
+            for part in piece? {
+                total.merge(part)?;
+            }
         }
         total.finish()
     }
 
     /// Running values, batch after batch.
-    fn running(&self, mut carry: Box<dyn super::Carry>) -> Result<Out> {
-        let pieces = self.over_windows(0, 0, |args, window, _| Ok((args, window)))?;
-        let mut parts = Vec::with_capacity(pieces.len());
-        for (args, window) in pieces {
-            let batch = empty(window.len())?;
-            parts.push(carry.next(&args, &self.at(&batch, window.start))?);
+    fn running(&self, mut carry: Box<dyn super::Carry>) -> Result<Values> {
+        let mut kept = Kept::new(&self.to);
+        for piece in self.over_windows(0, 0, |args, window, _| Ok((args, window)))? {
+            for (args, window) in piece? {
+                let batch = empty(window.len())?;
+                kept.push(carry.next(&args, &self.at(&batch, window.start))?)?;
+            }
         }
-        self.rows_of(parts)
+        kept.finish()
     }
 
-    /// Values per row in `parts`; with no rows, none of the type the
-    /// function gives.
-    fn rows_of(&self, parts: Vec<ArrayRef>) -> Result<Out> {
-        if !parts.is_empty() {
-            return Ok(Out::Parts(parts));
+    /// Each row's value from where its argument's value falls among all of
+    /// them, sorted: in memory when they fit, else on disk.
+    fn sorted(&self, place: Place) -> Result<Values> {
+        let mut values: Option<Spool> = None;
+        let mut n = 0;
+        for piece in self.over_windows(0, 0, |args, window, _| {
+            let x = args[0].clone();
+            let rows = UInt64Array::from_iter_values(window.start as u64..window.end as u64);
+            Ok(RecordBatch::try_new(
+                sorted::schema(x.data_type()),
+                vec![x, Arc::new(rows)],
+            )?)
+        })? {
+            for batch in piece? {
+                n += batch.num_rows() - batch.column(0).logical_null_count();
+                let spool = values.get_or_insert_with(|| Spool::new(batch.schema()));
+                spool.push(batch)?;
+            }
         }
-        let types = self
-            .args
-            .iter()
-            .map(|a| a.data_type(self.input.schema()))
-            .collect::<Result<Vec<_>>>()?;
-        let t = self.function.data_type(&types)?;
-        Ok(Out::Values(arrow::array::new_empty_array(&t)))
+        let Some(values) = values else {
+            return Kept::new(&self.to).finish();
+        };
+        if values.bytes() <= crate::memory::work_limit() {
+            let all = values.read(0..values.num_rows())?;
+            drop(values);
+            let batch = empty(all.num_rows())?;
+            let ranks = self
+                .function
+                .eval(&[all.column(0).clone()], &self.at(&batch, 0))?;
+            return self.one_or_rows(ranks);
+        }
+        let places = sorted::places(&values, n, &place, &self.to, self.progress)?;
+        Ok(Values::Rows(Arc::new(places)))
+    }
+
+    /// `values` kept: one value (a total, or a one-row input's value), or
+    /// one per row.
+    fn one_or_rows(&self, values: ArrayRef) -> Result<Values> {
+        if values.len() == 1 {
+            return Ok(Values::One(values));
+        }
+        let mut kept = Kept::new(&self.to);
+        kept.push(values)?;
+        kept.finish()
+    }
+}
+
+/// Values per row kept as they come.
+struct Kept {
+    to: DataType,
+    spool: Spool,
+}
+
+impl Kept {
+    fn new(to: &DataType) -> Self {
+        let schema = Arc::new(Schema::new(vec![Field::new("v", to.clone(), true)]));
+        Self {
+            to: to.clone(),
+            spool: Spool::new(schema),
+        }
+    }
+
+    fn push(&mut self, values: ArrayRef) -> Result<()> {
+        let values = match values.data_type() == &self.to {
+            true => values,
+            false => cast(&values, &self.to)?,
+        };
+        self.spool.push(RecordBatch::try_new(
+            self.spool.schema().clone(),
+            vec![values],
+        )?)
+    }
+
+    fn finish(mut self) -> Result<Values> {
+        self.spool.store()?;
+        Ok(Values::Rows(Arc::new(self.spool)))
     }
 }
 

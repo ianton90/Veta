@@ -225,3 +225,73 @@ fn special_and_counting() {
         ErrorCode::FormulaNeedsWholeNumber
     );
 }
+
+/// Ranks and medians of more than fit memory, sorted on disk, equal those
+/// computed in memory (decision 105): ties across sorted batches, long
+/// runs moved out of memory, nulls, NaN and infinities.
+#[test]
+fn ranks_and_medians_on_disk() {
+    let n = 150_000;
+    let schema = Arc::new(Schema::new(vec![
+        Field::new("k", DataType::Int64, true),
+        Field::new("s", DataType::Utf8, true),
+        Field::new("x", DataType::Float64, true),
+    ]));
+    let batches: Vec<RecordBatch> = (0..n)
+        .step_by(10_000)
+        .map(|start| {
+            let rows = start..start + 10_000;
+            // Two values, each in more rows than one sorted batch holds.
+            let k = Int64Array::from_iter(rows.clone().map(|i| (i % 11 != 0).then_some(i % 2)));
+            let s = StringArray::from_iter(
+                rows.clone()
+                    .map(|i| (i % 13 != 0).then(|| format!("v{}", (i * 7919) % 5003))),
+            );
+            let x = Float64Array::from_iter(rows.map(|i| match i {
+                7 => Some(f64::NAN),
+                8 => Some(f64::INFINITY),
+                i if i % 17 == 0 => None,
+                i => Some(((i * 104_729) % 100_003) as f64 / 3.0),
+            }));
+            RecordBatch::try_new(schema.clone(), vec![Arc::new(k), Arc::new(s), Arc::new(x)])
+                .unwrap()
+        })
+        .collect();
+    let exprs = || {
+        [
+            rank(col("k")),
+            stats::average_rank(col("k")),
+            percent_rank(col("s")),
+            rank(col("s")),
+            col("x").median(),
+            col("x").quantile(0.37),
+            (col("x") * 1).median(),
+            col("k").median(),
+        ]
+    };
+    let results = || -> Vec<ArrayRef> {
+        let mut df = crate::DataFrame::from_batches(schema.clone(), batches.clone()).unwrap();
+        for (i, expr) in exprs().into_iter().enumerate() {
+            df = df
+                .apply_formula(&format!("r{i}"), expr, Invalid::Nan)
+                .unwrap();
+        }
+        (0..exprs().len())
+            .map(|i| df.column(format!("r{i}")).unwrap().values().unwrap())
+            .collect()
+    };
+    let limits = crate::memory::TestLimits::new(None);
+    let in_memory = results();
+    // Sorted on disk past 64 KiB, kept in tables of 4 KiB.
+    limits.set(Some((64 * 1024, 4 * 1024)));
+    let on_disk = results();
+    drop(limits);
+    for (i, (a, b)) in in_memory.iter().zip(&on_disk).enumerate() {
+        assert_eq!(a.data_type(), b.data_type(), "r{i}");
+        assert_eq!(a.to_data(), b.to_data(), "r{i}");
+    }
+    let k = in_memory[0].as_primitive::<Int64Type>();
+    // Row 1 holds 1, after every 0.
+    let zeros = (0..n).filter(|i| i % 11 != 0 && i % 2 == 0).count() as i64;
+    assert_eq!((k.value(1), k.value(2), k.is_null(0)), (zeros + 1, 1, true));
+}

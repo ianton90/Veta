@@ -126,6 +126,66 @@ pub(crate) fn page_cache(budget: usize) -> usize {
     (budget / 4).max(MIN_BUDGET)
 }
 
+/// [`work_limit`] and [`chunk_bytes`] set by a test; 0 when not set.
+#[cfg(test)]
+static TEST_WORK: AtomicUsize = AtomicUsize::new(0);
+#[cfg(test)]
+static TEST_CHUNK: AtomicUsize = AtomicUsize::new(0);
+#[cfg(test)]
+static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// [`work_limit`] and [`chunk_bytes`] set for every thread while it lives
+/// (the work runs on worker threads), so a test takes the out-of-memory
+/// paths with little data. Tests that set them, or count on the defaults,
+/// take turns.
+#[cfg(test)]
+pub(crate) struct TestLimits(#[allow(dead_code)] std::sync::MutexGuard<'static, ()>);
+
+#[cfg(test)]
+impl TestLimits {
+    /// Takes the limits, setting them to `work` and `chunk` bytes; `None`
+    /// keeps the defaults.
+    pub(crate) fn new(limits: Option<(usize, usize)>) -> Self {
+        let guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let held = Self(guard);
+        held.set(limits);
+        held
+    }
+
+    pub(crate) fn set(&self, limits: Option<(usize, usize)>) {
+        let (work, chunk) = limits.unwrap_or((0, 0));
+        TEST_WORK.store(work, Ordering::Relaxed);
+        TEST_CHUNK.store(chunk, Ordering::Relaxed);
+    }
+}
+
+#[cfg(test)]
+impl Drop for TestLimits {
+    fn drop(&mut self) {
+        self.set(None);
+    }
+}
+
+/// Bytes of data one operation may sort or pick from in memory (a quarter
+/// of the budget); past it, it works from stored tables, on disk.
+pub(crate) fn work_limit() -> usize {
+    #[cfg(test)]
+    if let set @ 1.. = TEST_WORK.load(Ordering::Relaxed) {
+        return set;
+    }
+    budget() / 4
+}
+
+/// Bytes of the tables that rows kept as they come are stored in
+/// ([`crate::plan::store::Spool`]).
+pub(crate) fn chunk_bytes() -> usize {
+    #[cfg(test)]
+    if let set @ 1.. = TEST_CHUNK.load(Ordering::Relaxed) {
+        return set;
+    }
+    (budget() / 16).clamp(MIB, 64 * MIB)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

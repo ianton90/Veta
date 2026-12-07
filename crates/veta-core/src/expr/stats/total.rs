@@ -14,7 +14,7 @@ use super::super::types::{decimals, is_decimal, is_number, is_whole, needs_numbe
 use super::super::{Eval, Function, Partial, Pass, downcast};
 use crate::error::{Result, invalid};
 use crate::stats::{
-    Aggregate, Needs, Stat, StatValue, kurtosis_of, quantile_unsorted, skew_of, variance_of,
+    Aggregate, Interpolation, Needs, Stat, StatValue, kurtosis_of, skew_of, variance_of,
 };
 
 /// A statistic of a whole column: one value.
@@ -174,8 +174,7 @@ impl Partial for TotalPart {
             .zip(later.whole_sum)
             .and_then(|(a, b)| a.checked_add(b));
         self.not_finite.extend(later.not_finite);
-        self.aggregate.merge(later.aggregate);
-        Ok(())
+        self.aggregate.merge(later.aggregate)
     }
 
     fn finish(mut self: Box<Self>) -> Result<ArrayRef> {
@@ -186,9 +185,9 @@ impl Partial for TotalPart {
             return Ok(Arc::new(Int64Array::from(vec![self.whole_sum])));
         }
         if !self.not_finite.is_empty() {
-            return Ok(Arc::new(Float64Array::from(vec![self.ieee_value()])));
+            return Ok(Arc::new(Float64Array::from(vec![self.ieee_value()?])));
         }
-        Ok(match self.aggregate.finish(self.stat) {
+        Ok(match self.aggregate.finish(self.stat)? {
             StatValue::Count(n) => Arc::new(Int64Array::from(vec![n as i64])),
             StatValue::Number(v) => Arc::new(Float64Array::from(vec![v])),
             StatValue::Value(v) => v,
@@ -205,15 +204,15 @@ impl TotalPart {
     /// it: NaN in, NaN out; infinities add up; any spread is NaN (the
     /// deviations from an infinite mean are NaN); NaN sorts last for the
     /// median and quantiles.
-    fn ieee_value(self) -> Option<f64> {
+    fn ieee_value(self) -> Result<Option<f64>> {
         let mut aggregate = self.aggregate;
-        let finite = match aggregate.finish(Stat::CountValues) {
+        let finite = match aggregate.finish(Stat::CountValues)? {
             StatValue::Count(n) => n,
             _ => 0,
         } - self.not_finite.len() as u64;
         let n = finite + self.not_finite.len() as u64;
         let infinite: f64 = self.not_finite.iter().sum();
-        match self.stat {
+        Ok(match self.stat {
             Stat::Sum => Some(infinite),
             Stat::Mean => Some(infinite / n as f64),
             Stat::Var(sample) => variance_of(n, f64::NAN, sample),
@@ -225,12 +224,12 @@ impl TotalPart {
                     Stat::Quantile(q) => q,
                     _ => 0.5,
                 };
-                let mut values = aggregate.into_values();
-                values.extend(self.not_finite);
-                quantile_unsorted(&mut values, q)
+                let mut numbers = aggregate.into_numbers();
+                numbers.extend_from_slice(&self.not_finite)?;
+                numbers.quantile(q, Interpolation::Linear)?
             }
             _ => None,
-        }
+        })
     }
 }
 

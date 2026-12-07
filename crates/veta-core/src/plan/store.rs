@@ -271,6 +271,124 @@ impl DataSource for Table {
     }
 }
 
+/// Rows kept in the order they come, in stored tables of about
+/// [`crate::memory::chunk_bytes`] each, so they go to disk past the memory
+/// budget like any table. Clones share the tables.
+#[derive(Debug, Clone)]
+pub(crate) struct Spool {
+    schema: SchemaRef,
+    tables: Vec<Arc<Table>>,
+    /// Row at which each table starts, plus the rows in tables.
+    offsets: Vec<usize>,
+    /// Rows not in a table yet, after the tables.
+    pending: Vec<RecordBatch>,
+    pending_bytes: usize,
+}
+
+impl Spool {
+    pub(crate) fn new(schema: SchemaRef) -> Self {
+        Self {
+            schema,
+            tables: Vec::new(),
+            offsets: vec![0],
+            pending: Vec::new(),
+            pending_bytes: 0,
+        }
+    }
+
+    pub(crate) fn schema(&self) -> &SchemaRef {
+        &self.schema
+    }
+
+    pub(crate) fn num_rows(&self) -> usize {
+        self.stored_rows()
+            + self
+                .pending
+                .iter()
+                .map(RecordBatch::num_rows)
+                .sum::<usize>()
+    }
+
+    fn stored_rows(&self) -> usize {
+        self.offsets.last().copied().unwrap_or(0)
+    }
+
+    /// Decoded size of its rows, wherever they are.
+    pub(crate) fn bytes(&self) -> usize {
+        self.tables.iter().map(|t| t.bytes).sum::<usize>() + self.pending_bytes
+    }
+
+    /// Adds `batch`'s rows after the others.
+    pub(crate) fn push(&mut self, batch: RecordBatch) -> Result<()> {
+        if batch.num_rows() == 0 {
+            return Ok(());
+        }
+        self.pending_bytes += batch.get_array_memory_size();
+        self.pending.push(batch);
+        if self.pending_bytes >= crate::memory::chunk_bytes() {
+            self.store()?;
+        }
+        Ok(())
+    }
+
+    /// Adds `other`'s rows after these.
+    pub(crate) fn append(&mut self, other: Spool) -> Result<()> {
+        self.store()?;
+        for table in other.tables {
+            self.offsets.push(self.stored_rows() + table.num_rows());
+            self.tables.push(table);
+        }
+        for batch in other.pending {
+            self.push(batch)?;
+        }
+        Ok(())
+    }
+
+    /// Puts the rows not in a table yet into one.
+    pub(crate) fn store(&mut self) -> Result<()> {
+        if self.pending.is_empty() {
+            return Ok(());
+        }
+        let batches = std::mem::take(&mut self.pending);
+        self.pending_bytes = 0;
+        let table = Table::new(self.schema.clone(), batches)?;
+        self.offsets.push(self.stored_rows() + table.num_rows());
+        self.tables.push(table);
+        Ok(())
+    }
+
+    /// Rows `range`, in one batch.
+    pub(crate) fn read(&self, range: Range<usize>) -> Result<RecordBatch> {
+        let end = range.end.min(self.num_rows());
+        let range = range.start.min(end)..end;
+        let mut parts = Vec::new();
+        let first = self
+            .offsets
+            .partition_point(|&o| o <= range.start)
+            .saturating_sub(1);
+        for (i, table) in self.tables.iter().enumerate().skip(first) {
+            let (start, stop) = (self.offsets[i], self.offsets[i + 1]);
+            if start >= range.end {
+                break;
+            }
+            let from = range.start.max(start) - start;
+            let to = range.end.min(stop) - start;
+            parts.extend(table.batches(from..to)?);
+        }
+        let mut start = self.stored_rows();
+        for batch in &self.pending {
+            let stop = start + batch.num_rows();
+            if start < range.end && stop > range.start {
+                let from = range.start.max(start) - start;
+                let to = range.end.min(stop) - start;
+                parts.push(batch.slice(from, to - from));
+            }
+            start = stop;
+        }
+        Ok(concat_batches(&self.schema, &parts)?)
+    }
+}
+
 /// Writes the least recently used tables to disk until those in memory fit
 /// `budget` bytes.
 fn spill_over(budget: usize) -> Result<()> {
@@ -368,6 +486,40 @@ mod tests {
             .downcast_ref::<Int64Array>()
             .unwrap();
         assert_eq!(column.value(9), 4999);
+    }
+
+    #[test]
+    fn spools_read_across_tables_and_pending_rows() {
+        let limits = crate::memory::TestLimits::new(Some((1, 1)));
+        let schema = Arc::new(Schema::new(vec![Field::new("n", DataType::Int64, false)]));
+        let batch = |values: Range<i64>| {
+            let column = Int64Array::from_iter_values(values);
+            RecordBatch::try_new(schema.clone(), vec![Arc::new(column)]).unwrap()
+        };
+        let mut a = Spool::new(schema.clone());
+        a.push(batch(0..100)).unwrap();
+        a.push(batch(100..250)).unwrap();
+        let mut b = Spool::new(schema.clone());
+        b.push(batch(250..300)).unwrap();
+        limits.set(None);
+        // Too small for a table of its own.
+        b.push(batch(300..310)).unwrap();
+        a.append(b).unwrap();
+        a.push(batch(310..320)).unwrap();
+        assert_eq!((a.tables.len(), a.pending.len()), (3, 2));
+        spill_over(0).unwrap();
+        assert!(a.tables.iter().all(|t| t.on_disk()));
+        assert_eq!(a.num_rows(), 320);
+        for range in [0..320, 90..120, 240..315, 305..320, 319..400, 400..500] {
+            let batch = a.read(range.clone()).unwrap();
+            let column = batch
+                .column(0)
+                .as_any()
+                .downcast_ref::<Int64Array>()
+                .unwrap();
+            let expected: Vec<i64> = (range.start as i64..range.end.min(320) as i64).collect();
+            assert_eq!(column.values().to_vec(), expected, "{range:?}");
+        }
     }
 
     #[test]

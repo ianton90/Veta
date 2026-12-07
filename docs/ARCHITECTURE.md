@@ -68,7 +68,8 @@ veta-core/src/
   plan/                  nodes (a step each, pointing to the one before),
                          the Step trait and Effect, row selections
                          (ranges, list or mask), stored tables (memory,
-                         spilled to Arrow IPC temp files), the cell-edit
+                         spilled to Arrow IPC temp files) and spools of
+                         them (rows kept as they come), the cell-edit
                          log, history stacks, Progress
   sources/               source steps: Parquet, CSV, JSON, batches
   ops/                   transformations: rows, columns (keep, drop,
@@ -85,7 +86,9 @@ veta-core/src/
                          is_in, & | ^ !), nulls.rs (is_null, fill_null,
                          fill_nan, when, cast), whole.rs (operations
                          over a whole column: computed first over the
-                         step's input, Prepared), prune.rs (which
+                         step's input, Prepared), sorted.rs (ranks of
+                         more than fit memory, sorted on disk),
+                         prune.rs (which
                          row groups a condition may hold in, from the
                          file's statistics), math.rs (the math
                          module), stats/ (across values, totals,
@@ -101,7 +104,9 @@ veta-core/src/
   transforms/            kernels the operations call: cast/, sort/ (in
                          memory, and buckets.rs for input not in memory),
                          fill, text, split (and merge), nested/
-  stats/                 column statistics (summary.rs)
+  stats/                 column statistics (summary.rs); aggregate.rs
+                         (DataFrame statistics), numbers.rs (the numbers
+                         quantiles are taken from, on disk when many)
   files/                 parquet.rs (footer: metadata, writer settings,
                          layout; writing), source/ (in memory / paged),
                          temp.rs (temporary files, private temp folder),
@@ -451,10 +456,13 @@ script (#196): the design agreed in #197, the methods reviewed in #198.
   says, without holding their arguments whole: totals and correlations
   merge a `Partial` per piece (on all cores), differences and rolling
   windows evaluate each piece with the rows around it, running values
-  carry a state from batch to batch (`Carry`), and only ranks sort every
-  value at once. Results per row are kept as stored tables (on disk past
-  the memory budget); a lazy formula computes them once, on its first
-  read.
+  carry a state from batch to batch (`Carry`), and ranks sort every value
+  (`expr/sorted.rs`: on disk, with each row's number, when they don't fit
+  a quarter of the memory budget; then sorted back by row). Results per
+  row are kept as they come in stored tables (`Spool`, on disk past the
+  memory budget); a lazy formula computes them once, on its first read.
+  The numbers a median or quantile is taken from go the same way
+  (`stats/numbers.rs`) and are sorted on disk when they don't fit.
   Formula text (decision 95) is Excel's operators over the Rust function
   names: `expr::parse("IF([score] >= 5, \"pass\", \"fail\")", &schema)`
   gives an `Expr` that keeps its text, and `Expr::to_formula` writes any

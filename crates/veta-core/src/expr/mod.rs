@@ -38,6 +38,7 @@ pub mod math;
 pub mod norm;
 mod nulls;
 mod prune;
+mod sorted;
 pub mod stats;
 pub mod structs;
 pub mod text;
@@ -56,7 +57,7 @@ use crate::error::{Result, invalid};
 use crate::frame::IntoValue;
 
 pub use formula::{functions, parse};
-pub(crate) use function::{Carry, Eval, Function, Partial, Pass, downcast};
+pub(crate) use function::{Carry, Eval, Function, Partial, Pass, Place, downcast};
 pub use nulls::When;
 pub(crate) use prune::{ColumnStats, Groups};
 pub(crate) use types::{booleans, nulls_false};

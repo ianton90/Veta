@@ -18,7 +18,7 @@ use arrow::row::{RowConverter, Rows, SortField};
 use crate::error::{Error, Result};
 use crate::files::temp::{Checkpoint, TempFile, write_parquet};
 
-pub(crate) use buckets::Plan;
+pub(crate) use buckets::{Plan, Sorted};
 
 /// Sorts rows by `keys`, the first key first. The sort is stable.
 #[derive(Debug, Clone, PartialEq)]
@@ -240,6 +240,28 @@ pub(crate) fn sort_external(
         return Err(Error::Cancelled);
     }
     Ok(checkpoint)
+}
+
+/// `spool`'s rows sorted by `sort` (stable), in batches, by key range as
+/// [`sort_external`] does: buckets go to temporary files when the rows
+/// don't fit half the memory budget. `progress` gets the fraction of the
+/// rows put in buckets.
+pub(crate) fn sort_spool(
+    sort: &Sort,
+    spool: &crate::plan::store::Spool,
+    progress: &mut dyn FnMut(f32) -> bool,
+) -> Result<Sorted> {
+    let read = |range| spool.read(range);
+    buckets::sort_buckets(
+        sort,
+        spool.schema(),
+        spool.num_rows(),
+        &read,
+        &read,
+        OUTPUT_ROWS,
+        None,
+        progress,
+    )
 }
 
 /// Reads `range` in batches of `batch_rows` and concatenates them.

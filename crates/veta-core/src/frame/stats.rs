@@ -74,7 +74,7 @@ impl DataFrame {
         );
         for piece in pieces {
             for (mine, theirs) in whole.iter_mut().zip(piece?) {
-                mine.merge(theirs);
+                mine.merge(theirs)?;
             }
         }
         Ok(whole)
@@ -112,7 +112,7 @@ impl DataFrame {
                     .iter()
                     .map(|&stat| match stat {
                         Stat::Mode => self.mode_value(&aggregate, position),
-                        stat => Ok(aggregate.finish(stat)),
+                        stat => aggregate.finish(stat),
                     })
                     .collect()
             })
@@ -177,34 +177,61 @@ impl DataFrame {
         for ((mut aggregate, &(sortable, numeric)), field) in
             aggregates.into_iter().zip(&applies).zip(schema.fields())
         {
-            let count = |a: &mut Aggregate, stat| a.finish(stat).as_count().map(|n| n.to_string());
+            let count = |a: &mut Aggregate, stat| -> Result<Option<String>> {
+                Ok(a.finish(stat)?.as_count().map(|n| n.to_string()))
+            };
             let number = |x: Option<f64>| {
                 x.and_then(|x| {
                     text(&(Arc::new(arrow::array::Float64Array::from(vec![x])) as ArrayRef))
                 })
             };
-            let value = |a: &mut Aggregate, stat| match a.finish(stat) {
-                StatValue::Value(v) => text(&v),
-                _ => None,
+            let value = |a: &mut Aggregate, stat| -> Result<Option<String>> {
+                Ok(match a.finish(stat)? {
+                    StatValue::Value(v) => text(&v),
+                    _ => None,
+                })
             };
-            let quantile = |a: &mut Aggregate, q| number(a.quantile(q, Interpolation::Linear));
+            let quantile = |a: &mut Aggregate, q| -> Result<Option<String>> {
+                Ok(number(a.quantile(q, Interpolation::Linear)?))
+            };
+            let mean = |a: &mut Aggregate| -> Result<Option<String>> {
+                Ok(number(a.finish(Stat::Mean)?.as_number()))
+            };
+            let none = || Ok(None);
             let cells: Vec<Option<String>> = vec![
-                count(&mut aggregate, Stat::CountValues),
-                count(&mut aggregate, Stat::CountNulls),
-                sortable
-                    .then(|| count(&mut aggregate, Stat::NUnique))
-                    .flatten(),
-                numeric
-                    .then(|| number(aggregate.finish(Stat::Mean).as_number()))
-                    .flatten(),
+                count(&mut aggregate, Stat::CountValues)?,
+                count(&mut aggregate, Stat::CountNulls)?,
+                match sortable {
+                    true => count(&mut aggregate, Stat::NUnique),
+                    false => none(),
+                }?,
+                match numeric {
+                    true => mean(&mut aggregate),
+                    false => none(),
+                }?,
                 numeric
                     .then(|| number(aggregate.variance(false).map(f64::sqrt)))
                     .flatten(),
-                sortable.then(|| value(&mut aggregate, Stat::Min)).flatten(),
-                numeric.then(|| quantile(&mut aggregate, 0.25)).flatten(),
-                numeric.then(|| quantile(&mut aggregate, 0.5)).flatten(),
-                numeric.then(|| quantile(&mut aggregate, 0.75)).flatten(),
-                sortable.then(|| value(&mut aggregate, Stat::Max)).flatten(),
+                match sortable {
+                    true => value(&mut aggregate, Stat::Min),
+                    false => none(),
+                }?,
+                match numeric {
+                    true => quantile(&mut aggregate, 0.25),
+                    false => none(),
+                }?,
+                match numeric {
+                    true => quantile(&mut aggregate, 0.5),
+                    false => none(),
+                }?,
+                match numeric {
+                    true => quantile(&mut aggregate, 0.75),
+                    false => none(),
+                }?,
+                match sortable {
+                    true => value(&mut aggregate, Stat::Max),
+                    false => none(),
+                }?,
             ];
             columns.push(Arc::new(StringArray::from(cells)));
             fields.push(Field::new(field.name(), DataType::Utf8, true));
@@ -236,7 +263,7 @@ impl Column {
     }
 
     fn one(&self, stat: Stat) -> Result<StatValue> {
-        Ok(self.aggregate(&[stat])?.finish(stat))
+        self.aggregate(&[stat])?.finish(stat)
     }
 
     fn count(&self, stat: Stat) -> Result<u64> {
@@ -308,7 +335,7 @@ impl Column {
     /// The `q` quantile (0 to 1), taken between values as `how` says:
     /// `x.quantile(0.25, Interpolation::Linear)`.
     pub fn quantile(&self, q: f64, how: Interpolation) -> Result<Option<f64>> {
-        Ok(self.aggregate(&[Stat::Quantile(q)])?.quantile(q, how))
+        self.aggregate(&[Stat::Quantile(q)])?.quantile(q, how)
     }
 
     /// The most frequent value (the first to appear, of equals; an array of
