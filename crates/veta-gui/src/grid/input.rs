@@ -65,6 +65,8 @@ pub(super) struct State {
     /// Time and column of the last press on a column edge.
     pub(super) last_edge_click: Option<(Instant, usize)>,
     pub(super) modifiers: keyboard::Modifiers,
+    /// Text drawn in the last frames, shaped.
+    pub(super) texts: TextCache,
 }
 
 impl widget::operation::Focusable for State {

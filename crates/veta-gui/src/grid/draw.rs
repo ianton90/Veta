@@ -1,10 +1,12 @@
 //! Drawing the grid.
 
 use super::*;
+use std::borrow::Cow;
 use veta_core::values::node::NodeKind;
 
 /// What one frame draws: the regions, and the columns and rows on screen.
-struct Frame {
+struct Frame<'a> {
+    texts: &'a TextCache,
     regions: Regions,
     m: Metrics,
     /// Columns on screen: index, left edge and width.
@@ -13,7 +15,7 @@ struct Frame {
     rows: Vec<(usize, usize, usize)>,
 }
 
-impl Frame {
+impl Frame<'_> {
     /// Top of screen line `line` of the body.
     fn row_y(&self, line: usize) -> f32 {
         self.regions.body.y + line as f32 * self.m.row_height
@@ -39,7 +41,9 @@ impl<Message> Grid<'_, Message> {
         cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
-        let frame = self.frame(layout.bounds());
+        let state = tree.state.downcast_ref::<State>();
+        state.texts.start_frame();
+        let frame = self.frame(layout.bounds(), &state.texts);
         let regions = &frame.regions;
         fill(renderer, regions.bounds, self.tokens.background);
         self.draw_body(renderer, &frame);
@@ -49,7 +53,6 @@ impl<Message> Grid<'_, Message> {
         self.draw_row_numbers(renderer, &frame);
         self.draw_scrollbars(renderer, regions);
 
-        let state = tree.state.downcast_ref::<State>();
         if let Drag::Header {
             x, moving: true, ..
         } = state.drag
@@ -83,9 +86,9 @@ impl<Message> Grid<'_, Message> {
         }
 
         if self.view.columns.is_empty() {
-            draw_text(
+            frame.texts.draw(
                 renderer,
-                tr("ST_GRID_NO_COLUMNS"),
+                &tr("ST_GRID_NO_COLUMNS"),
                 regions.body,
                 false,
                 frame.m.text_size,
@@ -96,7 +99,7 @@ impl<Message> Grid<'_, Message> {
         }
     }
 
-    fn frame(&self, bounds: Rectangle) -> Frame {
+    fn frame<'a>(&self, bounds: Rectangle, texts: &'a TextCache) -> Frame<'a> {
         let view = self.view;
         let regions = Regions::new(bounds, view);
         let m = regions.m;
@@ -113,6 +116,7 @@ impl<Message> Grid<'_, Message> {
             next_line += lines;
         }
         Frame {
+            texts,
             regions,
             m,
             columns,
@@ -180,9 +184,9 @@ impl<Message> Grid<'_, Message> {
         let (view, t, m) = (self.view, &self.tokens, frame.m);
         let (content, color) = match view.cell(row, column) {
             Some(Some(value)) => (single_line(value), t.text),
-            Some(None) => (NULL_TEXT.to_owned(), t.muted_text),
+            Some(None) => (Cow::Borrowed(NULL_TEXT), t.muted_text),
             // Still being read.
-            None => ("…".to_owned(), t.muted_text),
+            None => (Cow::Borrowed("…"), t.muted_text),
         };
         let mut text_cell = cell.rect;
         if view.has_items(row, column) {
@@ -191,9 +195,9 @@ impl<Message> Grid<'_, Message> {
             } else {
                 Icon::ChevronRight
             };
-            draw_text(
+            frame.texts.draw(
                 renderer,
-                glyph.codepoint().to_string(),
+                &glyph.codepoint().to_string(),
                 cell.rect,
                 false,
                 m.text_size,
@@ -203,9 +207,9 @@ impl<Message> Grid<'_, Message> {
             );
             text_cell.x += m.text_size + 2.0;
         }
-        draw_text(
+        frame.texts.draw(
             renderer,
-            content,
+            &content,
             text_cell,
             view.columns[column].numeric,
             m.text_size,
@@ -247,8 +251,8 @@ impl<Message> Grid<'_, Message> {
                 width: (cell.width - offset).max(0.0),
                 ..line_cell
             };
-            let muted_text = |renderer: &mut Renderer, text: String, offset: f32, size: f32| {
-                draw_text(
+            let muted_text = |renderer: &mut Renderer, text: &str, offset: f32, size: f32| {
+                frame.texts.draw(
                     renderer,
                     text,
                     at(offset),
@@ -267,9 +271,9 @@ impl<Message> Grid<'_, Message> {
                         } else {
                             Icon::ChevronRight
                         };
-                        draw_text(
+                        frame.texts.draw(
                             renderer,
-                            glyph.codepoint().to_string(),
+                            &glyph.codepoint().to_string(),
                             at(arrow),
                             false,
                             m.text_size,
@@ -278,14 +282,14 @@ impl<Message> Grid<'_, Message> {
                             clip,
                         );
                     }
-                    muted_text(renderer, line.label.clone(), label, m.type_text_size);
+                    muted_text(renderer, &line.label, label, m.type_text_size);
                     let (text, color) = match &line.text {
                         Some(v) => (single_line(v), t.text),
-                        None => (NULL_TEXT.to_owned(), muted),
+                        None => (Cow::Borrowed(NULL_TEXT), muted),
                     };
-                    draw_text(
+                    frame.texts.draw(
                         renderer,
-                        text,
+                        &text,
                         at(label + label_width(m, &line.label)),
                         false,
                         m.text_size,
@@ -300,12 +304,12 @@ impl<Message> Grid<'_, Message> {
                         (_, NodeKind::Map) => tr("ST_GRID_NEW_ENTRY"),
                         (n, _) => n.to_string(),
                     };
-                    muted_text(renderer, text, label, m.type_text_size);
+                    muted_text(renderer, &text, label, m.type_text_size);
                 }
                 What::More(n) => {
                     muted_text(
                         renderer,
-                        tr_with("ST_GRID_MORE", &[("n", &n)]),
+                        &tr_with("ST_GRID_MORE", &[("n", &n)]),
                         label,
                         m.text_size,
                     );
@@ -423,9 +427,9 @@ impl<Message> Grid<'_, Message> {
                     x: left - CELL_PADDING,
                     ..cell
                 };
-                draw_text(
+                frame.texts.draw(
                     renderer,
-                    glyph.codepoint().to_string(),
+                    &glyph.codepoint().to_string(),
                     button,
                     false,
                     m.text_size,
@@ -439,9 +443,9 @@ impl<Message> Grid<'_, Message> {
                 x: cell.x + indent,
                 ..cell
             };
-            draw_text(
+            frame.texts.draw(
                 renderer,
-                c.name.clone(),
+                &c.name,
                 name_cell,
                 false,
                 m.text_size,
@@ -454,9 +458,9 @@ impl<Message> Grid<'_, Message> {
                 ..cell
             };
             if let Some(clip) = type_cell.intersection(&regions.header) {
-                draw_text(
+                frame.texts.draw(
                     renderer,
-                    c.type_name.clone(),
+                    &c.type_name,
                     type_cell,
                     false,
                     m.type_text_size,
@@ -505,9 +509,9 @@ impl<Message> Grid<'_, Message> {
             } else {
                 (crate::fonts::font(), t.muted_text)
             };
-            draw_text(
+            frame.texts.draw(
                 renderer,
-                (row + 1).to_string(),
+                &(row + 1).to_string(),
                 cell,
                 true,
                 m.text_size,
@@ -582,49 +586,11 @@ fn rounded(renderer: &mut Renderer, bounds: Rectangle, color: Color) {
     );
 }
 
-#[allow(clippy::too_many_arguments)]
-fn draw_text(
-    renderer: &mut Renderer,
-    content: String,
-    cell: Rectangle,
-    right: bool,
-    size: f32,
-    font: Font,
-    color: Color,
-    clip: Rectangle,
-) {
-    let x = if right {
-        cell.x + cell.width - CELL_PADDING
-    } else {
-        cell.x + CELL_PADDING
-    };
-    renderer.fill_text(
-        Text {
-            content,
-            bounds: Size::new(f32::INFINITY, cell.height),
-            size: Pixels(size),
-            line_height: text::LineHeight::default(),
-            font,
-            align_x: if right {
-                text::Alignment::Right
-            } else {
-                text::Alignment::Left
-            },
-            align_y: Vertical::Center,
-            shaping: text::Shaping::Advanced,
-            wrapping: text::Wrapping::None,
-        },
-        Point::new(x, cell.center_y()),
-        color,
-        clip,
-    );
-}
-
 /// Cells show one line; newlines and tabs become spaces.
-fn single_line(value: &str) -> String {
+fn single_line(value: &str) -> Cow<'_, str> {
     if value.contains(['\n', '\r', '\t']) {
-        value.replace(['\n', '\r', '\t'], " ")
+        Cow::Owned(value.replace(['\n', '\r', '\t'], " "))
     } else {
-        value.to_owned()
+        Cow::Borrowed(value)
     }
 }

@@ -43,12 +43,14 @@ mod items;
 mod load;
 #[cfg(test)]
 mod tests;
+mod text_cache;
 
 use geometry::*;
 pub use input::*;
 pub use items::SelectedItem;
 use items::*;
 pub use load::*;
+use text_cache::TextCache;
 
 const SCROLLBAR: f32 = 12.0;
 const MIN_THUMB: f32 = 24.0;

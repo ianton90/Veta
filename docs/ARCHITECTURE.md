@@ -145,6 +145,8 @@ veta-gui/src/
                          only columns near the view are formatted
     input.rs             the Grid widget and its event handling
     draw.rs              drawing
+    text_cache.rs        grid text shaped once and placed by its top-left
+                         corner, so every renderer clips it (decision 104)
   panes/                 formula bar, status bar, right-click menu,
                          side_pane/ (steps, stats, file)
   dialogs/               one file per dialog; mod.rs has the shared
