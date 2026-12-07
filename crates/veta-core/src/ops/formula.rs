@@ -137,25 +137,14 @@ pub(crate) struct Filter {
 }
 
 impl Filter {
-    /// The rows of `input` (of `rows` rows) in row groups of its file where
-    /// the condition can't hold, by their statistics: they aren't read.
-    /// Neighbouring groups come as one range.
+    /// The rows of `input` (of `rows` rows) in row groups or pages of its
+    /// file where the condition can't hold, by their statistics: they
+    /// aren't read. Neighbouring ones come as one range.
     fn ruled_out(&self, input: &Node, rows: usize) -> Vec<Range<usize>> {
-        let Some(groups) = input.row_groups(&self.condition.columns()) else {
-            return Vec::new();
-        };
-        if groups.rows.last().map_or(0, |r| r.end) != rows {
-            return Vec::new();
+        match input.row_groups(&self.condition.columns()) {
+            Some(groups) if groups.len() == rows => self.condition.ruled_out(&groups),
+            _ => Vec::new(),
         }
-        let may = self.condition.may_hold(&groups);
-        let mut out: Vec<Range<usize>> = Vec::new();
-        for (group, _) in groups.rows.iter().zip(&may).filter(|(_, may)| !**may) {
-            match out.last_mut() {
-                Some(last) if last.end == group.start => last.end = group.end,
-                _ => out.push(group.clone()),
-            }
-        }
-        out
     }
 
     /// Positions of the columns the condition reads.
@@ -211,14 +200,30 @@ impl Step for Filter {
             let pieces = input.windows_parallel(
                 progress,
                 move |input, window| {
-                    if skip
-                        .iter()
-                        .any(|s| s.start <= window.start && window.end <= s.end)
-                    {
-                        return Ok(BooleanArray::from(vec![false; window.len()]));
+                    let kept = kept_runs(&window, &skip);
+                    if kept.first() == Some(&window) {
+                        let batch = input.read(window.clone(), &positions)?;
+                        return held(&condition, &batch, window.start, &prepared);
                     }
-                    let batch = input.read(window.clone(), &positions)?;
-                    held(&condition, &batch, window.start, &prepared)
+                    // Only the rows not ruled out are read (whole pages
+                    // of a file are skipped), each run with its own row
+                    // numbers.
+                    let mut mask = vec![false; window.len()];
+                    if kept.is_empty() {
+                        return Ok(BooleanArray::from(mask));
+                    }
+                    let batch = input.read_runs(&kept, &positions)?;
+                    let mut at = 0;
+                    for run in kept {
+                        let part = batch.slice(at, run.len());
+                        at += run.len();
+                        let held = held(&condition, &part, run.start, &prepared)?;
+                        let start = run.start - window.start;
+                        for (i, keep) in held.values().iter().enumerate() {
+                            mask[start + i] = keep;
+                        }
+                    }
+                    Ok(BooleanArray::from(mask))
                 },
                 |masks, _| Ok(masks),
             );
@@ -231,6 +236,26 @@ impl Step for Filter {
         let selection = Selection::new(Rows::Mask(BooleanBuffer::from(keep)), rows, false)?;
         Ok(Effect::Rows(Arc::new(selection)))
     }
+}
+
+/// The rows of `window` outside the sorted, apart ranges `skip`.
+fn kept_runs(window: &Range<usize>, skip: &[Range<usize>]) -> Vec<Range<usize>> {
+    let mut runs = Vec::new();
+    let mut at = window.start;
+    let first = skip.partition_point(|s| s.end <= window.start);
+    for s in &skip[first..] {
+        if s.start >= window.end {
+            break;
+        }
+        if s.start > at {
+            runs.push(at..s.start);
+        }
+        at = at.max(s.end);
+    }
+    if at < window.end {
+        runs.push(at..window.end);
+    }
+    runs
 }
 
 /// Where `condition` holds in `batch`, nulls as false.
@@ -249,27 +274,103 @@ mod tests {
     use veta_testkit::{TempDir, fixtures};
 
     use super::*;
+    use arrow::array::AsArray;
+
     use crate::expr::col;
+    use crate::ops::rows::{KeepRows, Reverse};
     use crate::sources::ReadParquet;
 
-    #[test]
-    fn rules_out_row_groups_by_statistics() {
-        let dir = TempDir::new();
-        let path = dir.path().join("large.parquet");
-        fixtures::large(&path, 300_000, 100_000);
-        let context = Context {
+    fn lazy() -> Context {
+        Context {
             lazy: true,
             progress: None,
-        };
-        let file = Node::empty()
-            .push(Arc::new(ReadParquet { path }), &context)
-            .unwrap();
+        }
+    }
+
+    /// A file of ids 0–299,999 in row groups of 100,000 rows.
+    fn file(dir: &TempDir) -> Arc<Node> {
+        let path = dir.path().join("large.parquet");
+        fixtures::large(&path, 300_000, 100_000);
+        Node::empty()
+            .push(Arc::new(ReadParquet { path }), &lazy())
+            .unwrap()
+    }
+
+    /// The ids `node` keeps.
+    fn ids(node: &Arc<Node>) -> Vec<i64> {
+        let id = node.schema().index_of("id").unwrap();
+        let batch = node.read(0..node.rows().unwrap(), &[id]).unwrap();
+        let ids = batch
+            .column(0)
+            .as_primitive::<arrow::datatypes::Int64Type>();
+        ids.values().to_vec()
+    }
+
+    fn filter(node: &Arc<Node>, condition: Expr) -> Arc<Node> {
+        node.push(Arc::new(Filter { condition }), &lazy()).unwrap()
+    }
+
+    #[test]
+    fn rules_out_row_groups_and_pages_by_statistics() {
+        let dir = TempDir::new();
+        let file = file(&dir);
         let ruled_out = |condition: Expr| Filter { condition }.ruled_out(&file, 300_000);
         assert_eq!(ruled_out(col("id").greater_eq(200_000)), vec![(0..200_000)]);
-        assert_eq!(
-            ruled_out(col("id").between(150_000, 160_000)),
-            [0..100_000, 200_000..300_000]
-        );
-        assert!(ruled_out(col("id").greater(col("value"))).is_empty());
+        // Pages rule out more than row groups: only the pages around the
+        // range are left.
+        let out = ruled_out(col("id").between(150_000, 160_000));
+        let [before, after] = &out[..] else {
+            panic!("{out:?}")
+        };
+        assert_eq!((before.start, after.end), (0, 300_000));
+        assert!(before.end <= 150_000 && after.start > 160_000);
+        assert!(after.start - before.end < 60_000, "{out:?}");
+        // One column against another.
+        assert!(ruled_out(col("id").less(col("value"))).len() == 1);
+        let filtered = filter(&file, col("id").between(150_000, 160_000));
+        assert_eq!(ids(&filtered), (150_000..=160_000).collect::<Vec<_>>());
+        // Text: labels "row-<id>" starting with "row-2999".
+        let text = crate::expr::text::starts_with(col("label"), "row-2999");
+        let filtered = filter(&file, text.clone());
+        let expected: Vec<i64> = (0..300_000)
+            .filter(|i| i.to_string().starts_with("2999"))
+            .collect();
+        assert_eq!(ids(&filtered), expected);
+        assert!(!ruled_out(text).is_empty());
+    }
+
+    #[test]
+    fn rules_out_rows_after_row_steps() {
+        let dir = TempDir::new();
+        let file = file(&dir);
+        let first = filter(&file, col("id").greater_eq(100_000));
+        let ruled_out = |input: &Arc<Node>, condition: Expr| {
+            Filter { condition }.ruled_out(input, input.rows().unwrap())
+        };
+        // After a filter: rows 0–199,999 are ids 100,000–299,999.
+        let out = ruled_out(&first, col("id").less(150_000));
+        assert_eq!(out.last().map(|r| r.end), Some(200_000));
+        assert!(out[0].start > 50_000 && out[0].start < 110_000, "{out:?}");
+        let second = filter(&first, col("id").less(150_000));
+        assert_eq!(ids(&second), (100_000..150_000).collect::<Vec<_>>());
+        // After keeping rows, and reversing them.
+        let kept = file
+            .push(
+                Arc::new(KeepRows {
+                    rows: (250_000..300_000).into(),
+                    drop: false,
+                }),
+                &lazy(),
+            )
+            .unwrap();
+        // The page holding row 250,000 starts before it.
+        let out = ruled_out(&kept, col("id").less(250_000));
+        assert!(matches!(&out[..], [r] if r.start < 25_000 && r.end == 50_000));
+        let reversed = file.push(Arc::new(Reverse), &lazy()).unwrap();
+        let out = ruled_out(&reversed, col("id").less(10));
+        assert_eq!(out.first().map(|r| r.start), Some(0));
+        assert!(out[0].end > 270_000, "{out:?}");
+        let filtered = filter(&reversed, col("id").less(10));
+        assert_eq!(ids(&filtered), (0..10).rev().collect::<Vec<_>>());
     }
 }

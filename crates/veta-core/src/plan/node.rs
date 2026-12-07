@@ -337,6 +337,52 @@ impl Node {
         Ok(self.derived.get_or_init(|| table))
     }
 
+    /// Rows `runs` (sorted, apart, within the rows there are) of `columns`
+    /// (output positions, in the order wanted), one run after another.
+    /// Rows read straight from a file skip the file's pages between runs;
+    /// otherwise the rows from the first run to the last are read.
+    pub(crate) fn read_runs(
+        &self,
+        runs: &[Range<usize>],
+        columns: &[usize],
+    ) -> Result<RecordBatch> {
+        let (Some(first), Some(last)) = (runs.first(), runs.last()) else {
+            return self.read(0..0, columns);
+        };
+        match self.resolved()? {
+            Effect::Data(source) if !columns.is_empty() => {
+                let schema = self.schema.project(columns)?;
+                let names: Vec<String> = schema.fields().iter().map(|f| f.name().clone()).collect();
+                let batch = source.read_runs(runs, &names)?;
+                let positions = names
+                    .iter()
+                    .map(|n| batch.schema().index_of(n))
+                    .collect::<std::result::Result<Vec<_>, _>>()?;
+                let options = RecordBatchOptions::new().with_row_count(Some(batch.num_rows()));
+                Ok(RecordBatch::try_new_with_options(
+                    Arc::new(schema),
+                    batch.project(&positions)?.columns().to_vec(),
+                    &options,
+                )?)
+            }
+            Effect::Columns(map) if !columns.is_empty() => {
+                let input: Vec<usize> = columns.iter().map(|&c| map[c]).collect();
+                let batch = self.parent().read_runs(runs, &input)?;
+                let schema = Arc::new(self.schema.project(columns)?);
+                let options = RecordBatchOptions::new().with_row_count(Some(batch.num_rows()));
+                Ok(RecordBatch::try_new_with_options(
+                    schema,
+                    batch.columns().to_vec(),
+                    &options,
+                )?)
+            }
+            _ => {
+                let batch = self.read(first.start..last.end, columns)?;
+                take_runs(&batch, first.start, runs)
+            }
+        }
+    }
+
     /// Rows `range` (clamped to the rows there are) of `columns` (output
     /// positions, in the order wanted).
     pub(crate) fn read(&self, range: Range<usize>, columns: &[usize]) -> Result<RecordBatch> {
@@ -651,9 +697,9 @@ impl Node {
         )
     }
 
-    /// The row groups of the file the output is read from, with the
-    /// statistics of `names` (output columns): when rows are read straight
-    /// from a file through steps that keep them in place. Columns a step
+    /// The row groups (or pages) of the file the output is read from, with
+    /// the statistics of `names` (output columns): when rows come from a
+    /// file through steps that keep, pick or reorder them. Columns a step
     /// makes or changes have none.
     pub(crate) fn row_groups(&self, names: &[String]) -> Option<Groups> {
         let input = |map: &dyn Fn(usize) -> Option<usize>| -> Option<Groups> {
@@ -682,9 +728,43 @@ impl Node {
                     patched.index_of(name).is_err().then_some(i)
                 })
             }
+            Effect::Rows(selection) => Some(
+                self.parent()
+                    .row_groups(names)?
+                    .kept(|row| selection.kept_before(row)),
+            ),
+            Effect::Order(order) => {
+                Some(self.parent().row_groups(names)?.reordered(order.values()))
+            }
             _ => None,
         }
     }
+}
+
+/// Rows `runs` of `batch`, whose first row is row `start`, one run after
+/// another.
+pub(crate) fn take_runs(
+    batch: &RecordBatch,
+    start: usize,
+    runs: &[Range<usize>],
+) -> Result<RecordBatch> {
+    if let [run] = runs {
+        return Ok(batch.slice(run.start - start, run.len()));
+    }
+    let parts: Vec<RecordBatch> = runs
+        .iter()
+        .map(|r| batch.slice(r.start - start, r.len()))
+        .collect();
+    let rows = parts.iter().map(RecordBatch::num_rows).sum();
+    if batch.num_columns() == 0 {
+        let options = RecordBatchOptions::new().with_row_count(Some(rows));
+        return Ok(RecordBatch::try_new_with_options(
+            batch.schema(),
+            vec![],
+            &options,
+        )?);
+    }
+    Ok(concat_batches(&batch.schema(), &parts)?)
 }
 
 /// Positions of the new columns in a deriving step's output, in order.

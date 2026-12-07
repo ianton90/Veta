@@ -207,6 +207,32 @@ impl Selection {
         }
     }
 
+    /// The kept rows before input row `row` (its output row, if kept).
+    pub(crate) fn kept_before(&self, row: usize) -> usize {
+        match self {
+            Self::Ranges { ranges, before } => {
+                let i = ranges.partition_point(|r| r.start < row);
+                match i.checked_sub(1) {
+                    Some(i) => before[i] + (row.min(ranges[i].end) - ranges[i].start),
+                    None => 0,
+                }
+            }
+            Self::List(list) => list.partition_point(|&r| r < row),
+            Self::Mask { bits, before, kept } => {
+                let row = row.min(bits.len());
+                let block = row / BLOCK;
+                match before.get(block) {
+                    Some(&b) => {
+                        b + bits
+                            .slice(block * BLOCK, row - block * BLOCK)
+                            .count_set_bits()
+                    }
+                    None => *kept,
+                }
+            }
+        }
+    }
+
     /// The input rows of output rows `output`, as sorted runs.
     pub(crate) fn runs(&self, output: Range<usize>) -> Vec<Range<usize>> {
         let mut runs = Vec::new();
@@ -289,7 +315,17 @@ mod tests {
             assert_eq!(selection.len(), wanted.len());
             assert_eq!(kept(selection, 0..wanted.len()), wanted);
             assert_eq!(kept(selection, 60_000..60_010), wanted[60_000..60_010]);
+            for row in [0, 1, 1000, 1200, 1501, 70_001, n] {
+                let before = wanted.partition_point(|&r| r < row);
+                assert_eq!(selection.kept_before(row), before);
+            }
         }
+        let ranges = Selection::new((10..20).into(), 100, true).unwrap();
+        let before: Vec<usize> = [0, 10, 15, 20, 50, 100]
+            .iter()
+            .map(|&r| ranges.kept_before(r))
+            .collect();
+        assert_eq!(before, [0, 10, 10, 10, 40, 90]);
         let dropped = Selection::new(mask.into(), n, true).unwrap();
         let others: Vec<usize> = (0..n).filter(|&i| !pick(i)).collect();
         assert_eq!(kept(&dropped, 0..others.len()), others);

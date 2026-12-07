@@ -15,6 +15,7 @@
 //! functions (`matches`, `extract`, `replace_pattern`) take regular
 //! expressions. A null argument gives null.
 
+use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
 use arrow::array::{Array, ArrayRef, AsArray, BooleanArray, Int64Array, StringArray};
@@ -22,6 +23,7 @@ use arrow::datatypes::{DataType, TimeUnit};
 // Decision 85: regular expressions for the pattern functions.
 use regex::Regex;
 
+use super::prune::{Bound, Cond};
 use super::types::{needs_text_or_null, to, whole};
 use super::{Eval, Expr, Function};
 use crate::display::type_name;
@@ -185,6 +187,13 @@ impl Function for TextFn {
         };
         at.check(self.name, args, &result)?;
         Ok(result)
+    }
+
+    fn bound(&self, args: &[Bound], rows: &[Range<usize>]) -> Option<Cond> {
+        match self.name {
+            "starts_with" => super::prune::starts_with(&args[0], &args[1], rows.len()),
+            _ => None,
+        }
     }
 }
 

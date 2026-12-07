@@ -157,3 +157,21 @@ fn paged_keeps_one_chunk_even_with_zero_budget() {
     assert_eq!(source.read(0..0).unwrap().num_rows(), 0);
     assert_eq!(source.read(0..3).unwrap().column(0).len(), 3);
 }
+
+#[test]
+fn paged_reads_runs_skipping_pages() {
+    let dir = TempDir::new();
+    let path = dir.join("large.parquet");
+    fixtures::large(&path, 250_000, 100_000);
+    let source = paged(&path, usize::MAX);
+    let runs = [5..10, 70_000..70_003, 99_998..100_002, 240_000..240_001];
+    let expected: Vec<i64> = runs.iter().cloned().flatten().map(|i| i as i64).collect();
+    let names = ["id".to_owned()];
+    // Decoded with only the rows asked for, then from decoded chunks.
+    let batch = source.read_runs(&runs, &names).unwrap();
+    assert_eq!(batch.num_columns(), 1);
+    assert_eq!(ids(&batch), expected);
+    assert_eq!(source.cached_bytes(), 0);
+    source.read(0..250_000).unwrap();
+    assert_eq!(ids(&source.read_runs(&runs, &names).unwrap()), expected);
+}

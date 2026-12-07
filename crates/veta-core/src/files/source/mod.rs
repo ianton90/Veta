@@ -14,13 +14,12 @@ use std::sync::{Arc, Mutex};
 use arrow::compute::concat_batches;
 use arrow::datatypes::{Schema, SchemaRef};
 use arrow::record_batch::RecordBatch;
-use parquet::arrow::arrow_reader::statistics::StatisticsConverter;
 use parquet::arrow::arrow_reader::{
     ArrowReaderMetadata, ParquetRecordBatchReaderBuilder, RowSelection, RowSelector,
 };
 
 use crate::error::{Error, Result};
-use crate::expr::{ColumnStats, Groups};
+use crate::expr::Groups;
 
 /// How a source holds its data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,11 +52,22 @@ pub trait DataSource: fmt::Debug + Send + Sync {
         None
     }
 
-    /// The row groups of a file read as needed, with the statistics the
-    /// file keeps for the columns named in `names`; `None` for other
-    /// sources.
+    /// The row groups (or pages) of a file read as needed, with the
+    /// statistics the file keeps for the columns named in `names`; `None`
+    /// for other sources.
     fn row_groups(&self, _names: &[String]) -> Option<Groups> {
         None
+    }
+
+    /// Rows `runs` (sorted, apart) of the columns named in `names` (in the
+    /// schema's order), one run after another. Sources that store rows in
+    /// pages skip the pages between runs.
+    fn read_runs(&self, runs: &[Range<usize>], names: &[String]) -> Result<RecordBatch> {
+        let (Some(first), Some(last)) = (runs.first(), runs.last()) else {
+            return self.read_columns(0..0, names);
+        };
+        let batch = self.read_columns(first.start..last.end, names)?;
+        crate::plan::take_runs(&batch, first.start, runs)
     }
 }
 
@@ -624,6 +634,17 @@ impl PagedSource {
         Ok(batch)
     }
 
+    /// Positions of the columns named in `names`, in the schema's order.
+    fn positions(&self, names: &[String]) -> Vec<usize> {
+        self.schema
+            .fields()
+            .iter()
+            .enumerate()
+            .filter(|(_, f)| names.contains(f.name()))
+            .map(|(i, _)| i)
+            .collect()
+    }
+
     fn lock_cursors(&self) -> std::sync::MutexGuard<'_, Vec<Cursor>> {
         self.cursors.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -721,47 +742,51 @@ impl DataSource for PagedSource {
     }
 
     fn row_groups(&self, names: &[String]) -> Option<Groups> {
-        let footer = self.metadata.metadata();
-        let groups = footer.row_groups();
-        let mut start = 0;
-        let rows = groups
-            .iter()
-            .map(|g| {
-                let end = start + usize::try_from(g.num_rows()).unwrap_or(0);
-                let rows = start..end;
-                start = end;
-                rows
-            })
-            .collect();
-        let parquet = footer.file_metadata().schema_descr();
-        let columns = names
-            .iter()
-            .filter_map(|name| {
-                let stats = StatisticsConverter::try_new(name, &self.schema, parquet).ok()?;
-                Some((
-                    name.clone(),
-                    ColumnStats {
-                        min: stats.row_group_mins(groups).ok()?,
-                        max: stats.row_group_maxes(groups).ok()?,
-                        nulls: stats.row_group_null_counts(groups).ok()?,
-                        nans: stats.row_group_nan_counts(groups).ok()?,
-                    },
-                ))
-            })
-            .collect();
-        Some(Groups { rows, columns })
+        Some(pages::groups(self.metadata.metadata(), &self.schema, names))
+    }
+
+    fn read_runs(&self, runs: &[Range<usize>], names: &[String]) -> Result<RecordBatch> {
+        let columns = self.positions(names);
+        let schema = Arc::new(self.schema.project(&columns)?);
+        let mut parts = Vec::new();
+        for group in &self.chunks.groups {
+            let rows = group.start..group.start + group.rows;
+            let mine: Vec<Range<usize>> = runs
+                .iter()
+                .map(|r| r.start.max(rows.start)..r.end.min(rows.end))
+                .filter(|r| !r.is_empty())
+                .collect();
+            if mine.is_empty() {
+                continue;
+            }
+            // Rows of chunks already decoded are taken from them.
+            let cached = {
+                let cache = self.lock_cache();
+                mine.iter().all(|r| {
+                    self.chunks
+                        .covering(r.clone())
+                        .all(|(index, _)| cache.batches.contains_key(&index))
+                })
+            };
+            let decoded = match cached {
+                true => None,
+                false => self.decode_runs(group, &mine, &columns)?,
+            };
+            match decoded {
+                Some(batches) => parts.extend(batches),
+                None => {
+                    for run in mine {
+                        parts.push(self.read_columns(run, names)?);
+                    }
+                }
+            }
+        }
+        Ok(concat_batches(&schema, &parts)?)
     }
 
     fn read_columns(&self, range: Range<usize>, names: &[String]) -> Result<RecordBatch> {
         let range = clamp(range, self.num_rows);
-        let columns: Vec<usize> = self
-            .schema
-            .fields()
-            .iter()
-            .enumerate()
-            .filter(|(_, f)| names.contains(f.name()))
-            .map(|(i, _)| i)
-            .collect();
+        let columns = self.positions(names);
         let schema = Arc::new(self.schema.project(&columns)?);
         let mut parts = Vec::new();
         for (index, span) in self.chunks.covering(range.clone()) {
@@ -785,5 +810,6 @@ fn clamp(range: Range<usize>, len: usize) -> Range<usize> {
     range.start.min(end)..end
 }
 
+mod pages;
 #[cfg(test)]
 mod tests;

@@ -108,7 +108,8 @@ veta-core/src/
                          (DataFrame statistics), numbers.rs (the numbers
                          quantiles are taken from, on disk when many)
   files/                 parquet.rs (footer: metadata, writer settings,
-                         layout; writing), source/ (in memory / paged),
+                         layout; writing), source/ (in memory / paged;
+                         pages.rs: statistics by page, reading some rows),
                          temp.rs (temporary files, private temp folder),
                          writer/ (parallel Parquet writer), replace.rs
                          (write beside a file, rename over it), convert/
@@ -501,11 +502,16 @@ The mode says when steps run, not what they are.
   a formula's error shows there.
 
 A filter on a file read as needed first asks the file's statistics (each
-row group's lowest and highest value, nulls and NaNs) which row groups its
-condition can hold in (`Function::bound`: comparisons with a value,
-`between`, `is_in`, `is_null`, `& | !`, `all`, `any`), through steps that
-keep rows in place (picking, renaming, formulas on other columns). Rows in
-the others aren't read; anything it can't tell may hold.
+row group's, or with a page index each page's, lowest and highest value,
+nulls and NaNs) which of them its condition can hold in
+(`Function::bound`: comparisons with a value or another column,
+`between`, `is_in`, `is_null`, `starts_with`, `& | !`, `all`, `any`),
+through steps that keep rows in place (picking, renaming, formulas on
+other columns) and steps that pick or reorder rows (filters, keeping rows,
+sorts in memory, reverse), whose rows are mapped back to the file's groups
+(`Groups::kept`, `Groups::reordered`). Rows in the others aren't read: a
+window partly ruled out reads only its other rows (`Node::read_runs`),
+which skips the file's pages in between; anything it can't tell may hold.
 
 A frame switches mode at any time; steps, history and recipes are the same
 in both.

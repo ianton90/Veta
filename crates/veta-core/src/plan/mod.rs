@@ -14,7 +14,7 @@ use arrow::record_batch::RecordBatch;
 
 pub(crate) use cells::CellView;
 pub(crate) use history::History;
-pub(crate) use node::Node;
+pub(crate) use node::{Node, take_runs};
 pub use progress::{Progress, Task};
 pub use rows::Rows;
 pub(crate) use rows::Selection;

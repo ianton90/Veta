@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use arrow::array::{Array, ArrayRef, BooleanArray, Scalar, UInt64Array};
+use arrow::array::{Array, ArrayRef, BooleanArray, Scalar, StringArray, UInt64Array};
 use arrow::compute::kernels::cmp;
 use arrow::datatypes::DataType;
 
@@ -28,13 +28,24 @@ pub struct ColumnStats {
     pub(crate) nans: UInt64Array,
 }
 
-/// The row groups of a step's input: their rows, and the statistics of the
-/// columns that have them.
+/// The groups of rows of the file a step's rows come from (row groups, or
+/// pages where the file has a page index): their rows in the file, and the
+/// statistics of the columns that have them.
 #[derive(Debug, Clone, Default)]
 pub struct Groups {
     pub(crate) rows: Vec<Range<usize>>,
     pub(crate) columns: HashMap<String, ColumnStats>,
+    /// After steps that pick or reorder rows: ranges of the step's rows, in
+    /// order, each with the groups its rows come from. `None` while the
+    /// rows are where they are in the file.
+    pub(crate) moved: Option<Vec<Part>>,
 }
+
+/// A range of a step's rows and the file's groups they come from.
+pub(crate) type Part = (Range<usize>, Vec<usize>);
+
+/// Rows per part of reordered rows ([`Groups::reordered`]).
+const REORDERED: usize = 8 * 1024;
 
 impl Groups {
     /// These groups with the statistics of `names`, each `(as, of)`: column
@@ -47,6 +58,82 @@ impl Groups {
         Groups {
             rows: self.rows,
             columns,
+            moved: self.moved,
+        }
+    }
+
+    /// The step's rows in parts, each with the groups they come from.
+    pub(crate) fn parts(&self) -> Vec<Part> {
+        match &self.moved {
+            Some(parts) => parts.clone(),
+            None => self
+                .rows
+                .iter()
+                .enumerate()
+                .map(|(i, r)| (r.clone(), vec![i]))
+                .collect(),
+        }
+    }
+
+    /// The step's rows.
+    pub(crate) fn len(&self) -> usize {
+        let last = match &self.moved {
+            Some(parts) => parts.last().map(|p| &p.0),
+            None => self.rows.last(),
+        };
+        last.map_or(0, |r| r.end)
+    }
+
+    /// After a step that keeps some rows in order: `before(row)` is the
+    /// rows kept before input row `row`.
+    pub(crate) fn kept(self, before: impl Fn(usize) -> usize) -> Groups {
+        let moved = self
+            .parts()
+            .into_iter()
+            .map(|(r, from)| (before(r.start)..before(r.end), from))
+            .filter(|(r, _)| !r.is_empty())
+            .collect();
+        Groups {
+            moved: Some(moved),
+            ..self
+        }
+    }
+
+    /// After a step whose row `i` is input row `order[i]`: parts of
+    /// [`REORDERED`] rows, each with the groups of all its rows.
+    pub(crate) fn reordered(self, order: &[u32]) -> Groups {
+        let parts = self.parts();
+        let starts: Vec<usize> = parts.iter().map(|p| p.0.start).collect();
+        let mut seen = vec![false; parts.len()];
+        let mut moved = Vec::with_capacity(order.len().div_ceil(REORDERED));
+        for (n, rows) in order.chunks(REORDERED).enumerate() {
+            let mut touched: Vec<usize> = Vec::new();
+            let mut last = usize::MAX;
+            for &row in rows {
+                let row = row as usize;
+                // Neighbouring rows often come from the same part.
+                if last < parts.len() && parts[last].0.contains(&row) {
+                    continue;
+                }
+                last = starts.partition_point(|&s| s <= row).saturating_sub(1);
+                if !seen[last] {
+                    seen[last] = true;
+                    touched.push(last);
+                }
+            }
+            let mut from: Vec<usize> = Vec::new();
+            for p in touched {
+                seen[p] = false;
+                from.extend_from_slice(&parts[p].1);
+            }
+            from.sort_unstable();
+            from.dedup();
+            let start = n * REORDERED;
+            moved.push((start..start + rows.len(), from));
+        }
+        Groups {
+            moved: Some(moved),
+            ..self
         }
     }
 }
@@ -154,11 +241,12 @@ impl Order {
     }
 }
 
-/// `a` compared with `b`, when one is a column and the other a value.
+/// `a` compared with `b`, when they are columns or values.
 pub(super) fn compare(order: Order, a: &Bound, b: &Bound, groups: usize) -> Option<Cond> {
     match (a, b) {
         (Bound::Column(c), Bound::Value(v)) => compare_value(order, c, v, groups),
         (Bound::Value(v), Bound::Column(c)) => compare_value(order.swapped(), c, v, groups),
+        (Bound::Column(a), Bound::Column(b)) => compare_columns(order, a, b, groups),
         _ => None,
     }
 }
@@ -215,6 +303,85 @@ fn compare_value(order: Order, c: &ColumnStats, v: &ArrayRef, groups: usize) -> 
     Some(cond)
 }
 
+/// Column `a` compared with column `b`, row by row: `a > b` may hold where
+/// the highest `a` is above the lowest `b`, and holds where the lowest `a`
+/// is above the highest `b`.
+fn compare_columns(order: Order, a: &ColumnStats, b: &ColumnStats, groups: usize) -> Option<Cond> {
+    let t = compared(a.min.data_type(), b.min.data_type())?;
+    if t.is_nested() || t == DataType::Null {
+        return None;
+    }
+    let cast = |x: &ArrayRef| to(x, &t).ok();
+    let (a_min, a_max) = (cast(&a.min)?, cast(&a.max)?);
+    let (b_min, b_max) = (cast(&b.min)?, cast(&b.max)?);
+    let (may, must) = match order {
+        Order::Greater => (cmp::gt(&a_max, &b_min), cmp::gt(&a_min, &b_max)),
+        Order::GreaterEq => (cmp::gt_eq(&a_max, &b_min), cmp::gt_eq(&a_min, &b_max)),
+        Order::Less => (cmp::lt(&a_min, &b_max), cmp::lt(&a_max, &b_min)),
+        Order::LessEq => (cmp::lt_eq(&a_min, &b_max), cmp::lt_eq(&a_max, &b_min)),
+        Order::Equals => {
+            let and = |x: BooleanArray, y: BooleanArray| arrow::compute::and(&x, &y).ok();
+            let overlap = and(
+                cmp::lt_eq(&a_min, &b_max).ok()?,
+                cmp::gt_eq(&a_max, &b_min).ok()?,
+            )?;
+            let one_a = cmp::eq(&a_min, &a_max).ok()?;
+            let one_b = cmp::eq(&b_min, &b_max).ok()?;
+            let same = and(and(one_a, one_b)?, cmp::eq(&a_min, &b_min).ok()?)?;
+            (Ok(overlap), Ok(same))
+        }
+    };
+    let (may, must) = (may.ok()?, must.ok()?);
+    let known = |x: &BooleanArray, i: usize| x.is_valid(i).then(|| x.value(i));
+    let count = |x: &UInt64Array, i: usize| x.is_valid(i).then(|| x.value(i));
+    let no_nans =
+        |c: &ColumnStats, i: usize| !is_float(c.min.data_type()) || count(&c.nans, i) == Some(0);
+    let mut cond = Cond::unknown(groups);
+    for i in 0..groups.min(may.len()) {
+        // NaN is above every number but left out of the statistics.
+        let no_nans = no_nans(a, i) && no_nans(b, i);
+        let no_nulls = count(&a.nulls, i) == Some(0) && count(&b.nulls, i) == Some(0);
+        cond.may[i] = known(&may, i).unwrap_or(true) || !no_nans;
+        cond.must[i] = known(&must, i).unwrap_or(false) && no_nulls && no_nans;
+    }
+    Some(cond)
+}
+
+/// Text `x` starts with `prefix`: the texts that do lie together in text
+/// order, from `prefix` on.
+pub(super) fn starts_with(x: &Bound, prefix: &Bound, groups: usize) -> Option<Cond> {
+    let (Bound::Column(c), Bound::Value(v)) = (x, prefix) else {
+        return None;
+    };
+    if v.is_null(0) || *v.data_type() == DataType::Null {
+        return Some(Cond::constant(false, groups));
+    }
+    if !matches!(
+        c.min.data_type(),
+        DataType::Utf8 | DataType::LargeUtf8 | DataType::Utf8View
+    ) {
+        return None;
+    }
+    let text = |x: &ArrayRef| to(x, &DataType::Utf8).ok();
+    let prefix = text(v)?;
+    let prefix = prefix.as_any().downcast_ref::<StringArray>()?.value(0);
+    let (min, max) = (text(&c.min)?, text(&c.max)?);
+    let min = min.as_any().downcast_ref::<StringArray>()?;
+    let max = max.as_any().downcast_ref::<StringArray>()?;
+    let mut cond = Cond::unknown(groups);
+    for i in 0..groups.min(min.len()) {
+        let low = min.is_valid(i).then(|| min.value(i));
+        let high = max.is_valid(i).then(|| max.value(i));
+        let no_nulls = c.nulls.is_valid(i) && c.nulls.value(i) == 0;
+        cond.may[i] = high.is_none_or(|h| h >= prefix)
+            && low.is_none_or(|l| l < prefix || l.starts_with(prefix));
+        cond.must[i] = no_nulls
+            && low.is_some_and(|l| l.starts_with(prefix))
+            && high.is_some_and(|h| h.starts_with(prefix));
+    }
+    Some(cond)
+}
+
 /// `x` is one of `values`: may hold where one of them may equal it (null
 /// values equal nothing).
 pub(super) fn is_in(x: &Bound, values: &ArrayRef, groups: usize) -> Option<Cond> {
@@ -252,6 +419,23 @@ impl Expr {
     /// true.
     pub(crate) fn may_hold(&self, groups: &Groups) -> Vec<bool> {
         self.bound(groups).cond(groups.rows.len()).may
+    }
+
+    /// The rows of the step `groups` describe where no row can make this
+    /// condition true, neighbouring ones as one range.
+    pub(crate) fn ruled_out(&self, groups: &Groups) -> Vec<Range<usize>> {
+        let may = self.may_hold(groups);
+        let mut out: Vec<Range<usize>> = Vec::new();
+        for (rows, from) in groups.parts() {
+            if from.iter().any(|&g| may.get(g).copied().unwrap_or(true)) {
+                continue;
+            }
+            match out.last_mut() {
+                Some(last) if last.end == rows.start => last.end = rows.end,
+                _ => out.push(rows),
+            }
+        }
+        out
     }
 
     fn bound<'a>(&'a self, groups: &'a Groups) -> Bound<'a> {
