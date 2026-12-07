@@ -221,7 +221,9 @@ impl Function for Cast {
     }
 
     fn data_type(&self, args: &[DataType]) -> Result<DataType> {
-        match can_cast_types(&args[0], &self.to) {
+        // Text becomes a struct, list or map read as JSON.
+        let json = self.to.is_nested() && crate::values::is_text(&args[0]);
+        match json || can_cast_types(&args[0], &self.to) {
             true => Ok(self.to.clone()),
             false => Err(invalid!(
                 FormulaCantCast,
@@ -264,8 +266,9 @@ impl Expr {
         Expr::call(FillNan, vec![self, value.into()])
     }
 
-    /// The value converted to `to`. Values that don't convert are null, or
-    /// stop the step with [`Invalid::Fail`].
+    /// The value converted to `to`; text becomes a struct, list or map
+    /// read as JSON. Values that don't convert are null, or stop the step
+    /// with [`Invalid::Fail`].
     pub fn cast(self, to: DataType) -> Expr {
         Expr::call(Cast { to }, vec![self])
     }

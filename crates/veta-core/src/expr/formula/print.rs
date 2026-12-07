@@ -14,6 +14,7 @@ pub(super) fn print(expr: &Expr, top: bool) -> Option<String> {
             true => text.to_string(),
             false => format!("({text})"),
         }),
+        Kind::Column(name) if name.is_empty() => Some("element()".into()),
         Kind::Column(name) => Some(column(name)),
         Kind::Value(value) => value_text(value),
         Kind::Call(function, args) => {

@@ -172,6 +172,16 @@ fn written_back_as_text() {
         date::year(date::date(2024, col("b") + 1, 1)),
         crate::expr::list::sort(crate::expr::list::split(col("s"), ""), crate::Order::Desc),
         stats::mean([col("a"), col("b")]),
+        crate::expr::list::map(
+            crate::expr::list::of([col("a"), col("b")]),
+            crate::expr::list::element() * col("b"),
+        ),
+        crate::expr::list::filter(col("s"), crate::expr::list::element().greater(0)),
+        crate::expr::list::difference(col("s"), col("s")),
+        text::from_json(
+            col("s"),
+            crate::display::parse_type_name("struct<x: int64>").unwrap(),
+        ),
     ];
     for expr in built {
         let text = expr.to_formula().unwrap();
@@ -184,6 +194,8 @@ fn written_back_as_text() {
     }
     assert_eq!(((col("b") + 1) * 2).to_formula().unwrap(), "(b + 1) * 2");
     assert_eq!(col("unit price").to_formula().unwrap(), "[unit price]");
+    let map = crate::expr::list::map(col("s"), crate::expr::list::element() * 2);
+    assert_eq!(map.to_formula().unwrap(), "map(s, element() * 2)");
     // Settings a formula can't write yet.
     assert_eq!(norm::rank_normal(col("b")).to_formula(), None);
     assert_eq!(stats::mean([col("b")]).to_formula(), None);

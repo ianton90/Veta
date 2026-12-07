@@ -32,6 +32,7 @@ mod arith;
 pub mod date;
 mod formula;
 mod function;
+mod items;
 pub mod list;
 mod logic;
 pub mod math;
@@ -186,6 +187,9 @@ impl Expr {
     /// gets the types it needs.
     pub fn data_type(&self, schema: &Schema) -> Result<DataType> {
         match &self.0 {
+            Kind::Column(name) if name == items::ELEMENT && schema.index_of(name).is_err() => {
+                Err(invalid!(FormulaElementOutside))
+            }
             Kind::Column(name) => Ok(schema
                 .field_with_name(name)
                 .map_err(|_| invalid!(ColumnNotFound, column = name))?

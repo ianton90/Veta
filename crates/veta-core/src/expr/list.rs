@@ -26,6 +26,7 @@ use arrow::compute::{SortOptions, cast, concat as concat_arrays, take};
 use arrow::datatypes::{DataType, Field, FieldRef};
 use arrow::row::{RowConverter, Rows, SortField};
 
+pub use super::items::{element, filter, map};
 use super::types::{cant_compare, common, needs_text_or_null, to, whole};
 use super::{Eval, Expr, Function};
 use crate::Order;
@@ -45,7 +46,7 @@ fn item_field(t: &DataType) -> Option<FieldRef> {
 }
 
 /// The item field of list type `t`, or an error naming `function`.
-fn needs_list(function: &str, t: &DataType) -> Result<FieldRef> {
+pub(super) fn needs_list(function: &str, t: &DataType) -> Result<FieldRef> {
     item_field(t)
         .ok_or_else(|| invalid!(FormulaNeedsList, what = function, data_type = type_name(t)))
 }
@@ -55,20 +56,24 @@ fn list_type(item: FieldRef) -> DataType {
 }
 
 /// `array` as a list with 32-bit offsets.
-fn lists(array: &ArrayRef) -> Result<ListArray> {
+pub(super) fn lists(array: &ArrayRef) -> Result<ListArray> {
     let item = needs_list("list", array.data_type())?;
     Ok(to(array, &list_type(item))?.as_list::<i32>().clone())
 }
 
 /// Where row `i`'s items are in `list.values()`.
-fn range(list: &ListArray, i: usize) -> std::ops::Range<usize> {
+pub(super) fn range(list: &ListArray, i: usize) -> std::ops::Range<usize> {
     let offsets = list.value_offsets();
     offsets[i] as usize..offsets[i + 1] as usize
 }
 
 /// A list of `item`s made of `items` taken at each row's positions (`None`:
 /// a null row).
-fn rebuild(item: FieldRef, items: &ArrayRef, rows: Vec<Option<Vec<usize>>>) -> Result<ArrayRef> {
+pub(super) fn rebuild(
+    item: FieldRef,
+    items: &ArrayRef,
+    rows: Vec<Option<Vec<usize>>>,
+) -> Result<ArrayRef> {
     let nulls = NullBuffer::from_iter(rows.iter().map(Option::is_some));
     let lengths = rows.iter().map(|r| r.as_ref().map_or(0, Vec::len));
     let offsets = OffsetBuffer::<i32>::from_lengths(lengths);
@@ -396,6 +401,95 @@ impl Function for Concat {
                     r.extend(range(b, i).map(|j| j + shift));
                 }
                 Some(r)
+            })
+            .collect();
+        rebuild(item, &items, rows)
+    }
+}
+
+/// The distinct items of `a` and `b`, in the order they first appear (a
+/// null list adds none; null when both are).
+pub fn union(a: impl Into<Expr>, b: impl Into<Expr>) -> Expr {
+    Expr::call(Sets(SetOp::Union), vec![a.into(), b.into()])
+}
+
+/// The distinct items of `a` that `b` has, in `a`'s order (null when
+/// either list is).
+pub fn intersection(a: impl Into<Expr>, b: impl Into<Expr>) -> Expr {
+    Expr::call(Sets(SetOp::Intersection), vec![a.into(), b.into()])
+}
+
+/// The distinct items of `a` that `b` doesn't have, in `a`'s order (null
+/// when either list is).
+pub fn difference(a: impl Into<Expr>, b: impl Into<Expr>) -> Expr {
+    Expr::call(Sets(SetOp::Difference), vec![a.into(), b.into()])
+}
+
+#[derive(Debug, Clone, Copy)]
+enum SetOp {
+    Union,
+    Intersection,
+    Difference,
+}
+
+/// Lists as sets: each item once, equal as [`unique`] counts them (null
+/// items equal each other, NaN itself).
+#[derive(Debug)]
+struct Sets(SetOp);
+
+impl Function for Sets {
+    fn formula(&self, args: &[String]) -> Option<String> {
+        Some(super::formula::call(self.name(), args))
+    }
+
+    fn name(&self) -> &str {
+        match self.0 {
+            SetOp::Union => "union",
+            SetOp::Intersection => "intersection",
+            SetOp::Difference => "difference",
+        }
+    }
+
+    fn data_type(&self, args: &[DataType]) -> Result<DataType> {
+        let t = Concat.data_type(args)?;
+        let item = needs_list(self.name(), &t)?;
+        if !RowConverter::supports_fields(&[SortField::new(item.data_type().clone())]) {
+            return Err(cant_compare(item.data_type(), item.data_type()));
+        }
+        Ok(t)
+    }
+
+    fn eval(&self, args: &[ArrayRef], at: &Eval) -> Result<ArrayRef> {
+        let types: Vec<DataType> = args.iter().map(|a| a.data_type().clone()).collect();
+        let t = self.data_type(&types)?;
+        let (a, b) = (to(&args[0], &t)?, to(&args[1], &t)?);
+        let (a, b) = (a.as_list::<i32>(), b.as_list::<i32>());
+        let item = needs_list(self.name(), &t)?;
+        let items = concat_arrays(&[a.values().as_ref(), b.values().as_ref()])?;
+        let shift = a.values().len();
+        let item_rows = rows_of(&items, SortOptions::default())?;
+        let rows = (0..at.rows)
+            .map(|i| {
+                let (in_a, in_b) = (a.is_valid(i), b.is_valid(i));
+                let a_items = || range(a, i).filter(|_| in_a);
+                let b_items = || range(b, i).map(|j| j + shift).filter(|_| in_b);
+                let mut seen = HashSet::new();
+                match self.0 {
+                    SetOp::Union => (in_a || in_b).then(|| {
+                        a_items()
+                            .chain(b_items())
+                            .filter(|&j| seen.insert(item_rows.row(j)))
+                            .collect()
+                    }),
+                    SetOp::Intersection | SetOp::Difference => (in_a && in_b).then(|| {
+                        let other: HashSet<_> = b_items().map(|j| item_rows.row(j)).collect();
+                        let wanted = matches!(self.0, SetOp::Intersection);
+                        a_items()
+                            .filter(|&j| other.contains(&item_rows.row(j)) == wanted)
+                            .filter(|&j| seen.insert(item_rows.row(j)))
+                            .collect()
+                    }),
+                }
             })
             .collect();
         rebuild(item, &items, rows)

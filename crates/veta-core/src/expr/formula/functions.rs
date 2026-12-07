@@ -6,6 +6,8 @@
 //! of each list's items.
 
 use super::lower::{Args, Lowered};
+use arrow::datatypes::DataType;
+
 use crate::Order;
 use crate::error::Result;
 use crate::expr::date::{Unit, WeekStart};
@@ -742,6 +744,18 @@ static FUNCTIONS: &[Function] = &[
         }
     ),
     f!("text", "to_json", "to_json(x)", |a| one(a, text::to_json)),
+    f!(
+        "text",
+        "from_json",
+        "from_json(x, \"struct<name: string, age: int64>\")",
+        |a| {
+            a.count(2, 2)?;
+            let to = crate::display::parse_type_name(&a.text(1)?)
+                .filter(DataType::is_nested)
+                .ok_or_else(|| a.usage())?;
+            ok(text::from_json(a.expr(0)?, to))
+        }
+    ),
     // Dates.
     f!("date", "year", "year(x)", |a| one(a, date::year)),
     f!("date", "quarter", "quarter(x)", |a| one(a, date::quarter)),
@@ -850,6 +864,24 @@ static FUNCTIONS: &[Function] = &[
     f!("list", "reverse", "reverse(x)", |a| one(a, list::reverse)),
     f!("list", "unique", "unique(x)", |a| one(a, list::unique)),
     f!("list", "join", "join(x, separator)", |a| two(a, list::join)),
+    f!("list", "element", "element()", |a| {
+        a.count(0, 0)?;
+        ok(list::element())
+    }),
+    f!("list", "map", "map(x, element() * 2)", |a| two(
+        a,
+        list::map
+    )),
+    f!("list", "filter", "filter(x, element() > 0)", |a| {
+        two(a, list::filter)
+    }),
+    f!("list", "union", "union(a, b)", |a| two(a, list::union)),
+    f!("list", "intersection", "intersection(a, b)", |a| {
+        two(a, list::intersection)
+    }),
+    f!("list", "difference", "difference(a, b)", |a| {
+        two(a, list::difference)
+    }),
     // Structs.
     f!("structs", "field", "field(x, \"name\")", |a| {
         a.count(2, 2)?;

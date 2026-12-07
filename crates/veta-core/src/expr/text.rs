@@ -732,6 +732,14 @@ pub fn to_json(x: impl Into<Expr>) -> Expr {
 #[derive(Debug)]
 struct ToJson;
 
+/// JSON text read as a value of type `to` (a struct, list or map; `{"x":
+/// 1}` for a struct with field `x`); text that isn't one gives null, or
+/// stops the step with [`Invalid::Fail`](crate::Invalid::Fail). The
+/// same as `x.cast(to)`.
+pub fn from_json(x: impl Into<Expr>, to: DataType) -> Expr {
+    x.into().cast(to)
+}
+
 impl Function for ToJson {
     fn formula(&self, args: &[String]) -> Option<String> {
         Some(super::formula::call(self.name(), args))

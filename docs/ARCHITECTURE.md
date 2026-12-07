@@ -95,7 +95,9 @@ veta-core/src/
                          running and ranking, distributions), norm.rs,
                          text.rs, date/ (calendar: wall clock and
                          instants; arith: + and - with durations),
-                         list.rs, structs.rs (.field, structs::of),
+                         list.rs (and set operations), items.rs
+                         (list::map/filter with element()),
+                         structs.rs (.field, structs::of),
                          formula/ (text: syntax.rs reads it, lower.rs
                          and functions.rs turn it into an Expr,
                          print.rs writes one back),

@@ -3,6 +3,7 @@
 use super::*;
 use crate::Order;
 use crate::expr::list::{self, *};
+use crate::expr::text;
 
 /// Each row's items, as text.
 fn items(expr: impl Into<Expr>) -> Vec<Option<Vec<Option<String>>>> {
@@ -104,4 +105,79 @@ fn order_and_building() {
 
 fn texts_of(expr: Expr) -> String {
     eval(expr).as_string::<i32>().value(0).to_owned()
+}
+
+#[test]
+fn each_item() {
+    use crate::expr::list::element;
+    let doubled = ints(list::get(list::map(ab(), element() * 2), 0));
+    assert_eq!(doubled, [Some(14), Some(-14), Some(0), None]);
+    // Other columns are the row's value.
+    let plus_b = items(list::map(ab(), element() + col("b")));
+    assert_eq!(plus_b[0], Some(vec![Some("9".into()), Some("4".into())]));
+    let positive = items(list::filter(ab(), element().greater(0)));
+    let texts = |v: &[&str]| Some(v.iter().map(|s| Some(s.to_string())).collect());
+    assert_eq!(
+        positive,
+        [texts(&["7", "2"]), texts(&["2"]), texts(&[]), texts(&["5"])]
+    );
+    // A null list stays null.
+    let none = list::split(lit(None::<&str>), ",");
+    assert_eq!(items(list::map(none, text::upper(element())))[0], None);
+    // Lists of lists.
+    let nested = list::of([ab(), ab()]);
+    let sums = list::map(nested, crate::expr::stats::sum(element()));
+    assert_eq!(row(sums), ["9", "9"]);
+    assert_eq!(code(planned(element())), ErrorCode::FormulaElementOutside);
+    assert_eq!(
+        code(planned(list::map(ab(), element() - col("b").mean()))),
+        ErrorCode::FormulaWholeColumnOnItems
+    );
+    assert_eq!(
+        code(planned(list::filter(ab(), element() * 2))),
+        ErrorCode::FormulaNeedsBool
+    );
+}
+
+#[test]
+fn lists_as_sets() {
+    assert_eq!(
+        row(list::union(letters("a,b,a"), letters("c,b"))),
+        ["a", "b", "c"]
+    );
+    assert_eq!(
+        row(list::intersection(letters("a,b,c,a"), letters("c,a"))),
+        ["a", "c"]
+    );
+    assert_eq!(
+        row(list::difference(letters("a,b,c,b"), letters("c"))),
+        ["a", "b"]
+    );
+    let none = list::split(lit(None::<&str>), ",");
+    assert_eq!(row(list::union(letters("a"), none.clone())), ["a"]);
+    assert_eq!(
+        items(list::intersection(letters("a"), none.clone()))[0],
+        None
+    );
+    assert_eq!(items(list::difference(none, letters("a")))[0], None);
+    // Whole and decimal numbers compare as one type.
+    let mixed = list::union(ab(), list::of([lit(2.0), lit(3.5)]));
+    assert_eq!(row(mixed), ["7.0", "2.0", "3.5"]);
+}
+
+#[test]
+fn json_text_to_structs() {
+    use crate::display::parse_type_name;
+    let t = parse_type_name("struct<x: int64, tags: list<string>>").unwrap();
+    let json = lit(r#"{"x": 3, "tags": ["a", "b"]}"#);
+    let parsed = text::from_json(json, t.clone());
+    assert_eq!(ints(parsed.clone().field("x"))[0], Some(3));
+    assert_eq!(row(parsed.field("tags")), ["a", "b"]);
+    // Text that isn't one is null, or stops the step.
+    let bad = text::from_json(lit("{not json"), t);
+    assert_eq!(eval(bad.clone()).null_count(), 4);
+    assert_eq!(
+        code(eval_with(bad, Invalid::Fail)),
+        ErrorCode::FormulaCastFailed
+    );
 }
