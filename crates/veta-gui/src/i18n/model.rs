@@ -392,11 +392,8 @@ pub fn import_report(report: &ImportReport) -> Option<String> {
     ))
 }
 
-/// How formulas are written: columns, operators and functions.
+/// How formulas are written: columns and operators (the functions are in
+/// the library beside).
 pub fn formula_help() -> String {
-    let mut names: Vec<&str> = veta_core::expr::functions()
-        .map(|(_, name, _)| name)
-        .collect();
-    names.dedup();
-    tr_with("ST_FORMULA_HELP", &[("functions", &names.join(", "))])
+    tr("ST_FORMULA_HELP")
 }

@@ -1,8 +1,12 @@
 //! A formula: a column computed from it, or the condition of a filter
 //! step the filter dialog can't show.
 
+use std::sync::Arc;
+
 use super::*;
-use iced::widget::column;
+use crate::panes::{Functions, FunctionsMessage};
+use iced::widget::text_editor::{self, Action, Binding, Edit, Motion};
+use iced::widget::{column, text_editor as editor};
 
 /// Add a column computed from a formula (or replace the column of its
 /// name).
@@ -11,7 +15,10 @@ pub struct CustomDialog {
     /// The input of the new column's step.
     schema: SchemaRef,
     name: String,
-    expression: String,
+    /// The formula, edited where the cursor is (the function library
+    /// inserts there).
+    expression: text_editor::Content,
+    functions: Functions,
     /// What values it can't compute become; kept from an edited step.
     invalid: Invalid,
     /// Where a new column goes (otherwise at the end).
@@ -26,21 +33,28 @@ pub struct CustomDialog {
 #[derive(Debug, Clone)]
 pub enum CustomMessage {
     Name(String),
+    /// The whole formula (tests type it at once).
+    #[cfg(test)]
     Expression(String),
+    Edit(Action),
+    Functions(FunctionsMessage),
     Apply,
     Cancel,
 }
 
-/// Id of the expression input.
+/// Id of the expression editor.
 pub const EXPRESSION_ID: iced::widget::Id = iced::widget::Id::new("expression");
 
 impl CustomDialog {
     /// A dialog for column `name` computed from `formula`.
     pub fn new(schema: SchemaRef, name: String, formula: String, invalid: Invalid) -> Self {
+        let mut expression = text_editor::Content::with_text(&formula);
+        expression.perform(Action::Move(Motion::DocumentEnd));
         let mut dialog = Self {
             schema,
             name,
-            expression: formula,
+            expression,
+            functions: Functions::default(),
             invalid,
             at: None,
             filter: false,
@@ -65,24 +79,30 @@ impl CustomDialog {
         self
     }
 
+    /// The formula's text, its lines as one.
+    fn formula(&self) -> String {
+        self.expression.text().trim_end_matches('\n').to_owned()
+    }
+
     fn step(&self) -> Op {
         if self.filter {
             return Op::Filter {
-                condition: self.expression.clone(),
+                condition: self.formula(),
             };
         }
         Op::ApplyFormula {
             name: self.name.trim().to_owned(),
-            formula: self.expression.clone(),
+            formula: self.formula(),
             invalid: self.invalid,
         }
     }
 
     fn recheck(&mut self) {
-        self.check = if self.expression.trim().is_empty() {
+        let formula = self.formula();
+        self.check = if formula.trim().is_empty() {
             Err(String::new())
         } else {
-            veta_core::expr::parse(&self.expression, &self.schema)
+            veta_core::expr::parse(&formula, &self.schema)
                 .and_then(|e| e.data_type(&self.schema))
                 .map_err(|e| error_text(&e))
                 .and_then(|t| match self.filter {
@@ -104,9 +124,27 @@ impl CustomDialog {
         self.error = None;
         match message {
             CustomMessage::Name(n) => self.name = n,
+            #[cfg(test)]
             CustomMessage::Expression(e) => {
-                self.expression = e;
+                self.expression = text_editor::Content::with_text(&e);
                 self.recheck();
+            }
+            CustomMessage::Edit(action) => {
+                let edits = action.is_edit();
+                self.expression.perform(action);
+                if edits {
+                    self.recheck();
+                }
+            }
+            CustomMessage::Functions(message) => {
+                if let Some((text, back)) = self.functions.update(message) {
+                    self.expression
+                        .perform(Action::Edit(Edit::Paste(Arc::new(text))));
+                    for _ in 0..back {
+                        self.expression.perform(Action::Move(Motion::Left));
+                    }
+                    self.recheck();
+                }
             }
             CustomMessage::Cancel => {}
             // The core would take a condition that isn't true/false.
@@ -151,13 +189,16 @@ impl CustomDialog {
         body = body.extend([
             row![
                 text(tr("ST_DLG_CUSTOM_FORMULA")).width(90),
-                text_input(&tr("ST_DLG_CUSTOM_FORMULA_EXAMPLE"), &self.expression)
+                editor(&self.expression)
                     .id(EXPRESSION_ID)
-                    .on_input(CustomMessage::Expression)
-                    .on_submit(CustomMessage::Apply),
+                    .placeholder(tr("ST_DLG_CUSTOM_FORMULA_EXAMPLE"))
+                    .font(crate::fonts::font())
+                    .size(crate::fonts::size())
+                    .min_height(32)
+                    .on_action(CustomMessage::Edit)
+                    .key_binding(enter_applies),
             ]
             .spacing(12)
-            .align_y(Alignment::Center)
             .into(),
             status,
             text(tr_with(
@@ -180,7 +221,26 @@ impl CustomDialog {
             CustomMessage::Cancel,
             CustomMessage::Apply,
         ));
-        card(body.into(), tokens, 620.0)
+        let functions = container(
+            self.functions
+                .view(tokens, 420.0)
+                .map(CustomMessage::Functions),
+        )
+        .width(320);
+        let content = row![body.width(Length::Fill), functions].spacing(24);
+        card(content.into(), tokens, 980.0)
+    }
+}
+
+/// Enter applies the dialog (Shift+Enter breaks the line); other keys as
+/// usual.
+fn enter_applies(key: text_editor::KeyPress) -> Option<Binding<CustomMessage>> {
+    use iced::keyboard::{Key, key::Named};
+    match key.key {
+        Key::Named(Named::Enter) if !key.modifiers.shift() => {
+            Some(Binding::Custom(CustomMessage::Apply))
+        }
+        _ => Binding::from_key_press(key),
     }
 }
 

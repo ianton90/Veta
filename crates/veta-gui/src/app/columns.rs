@@ -199,10 +199,7 @@ impl App {
             }
         };
         self.open_step_dialog(id, dialog, replace);
-        Task::batch([
-            iced::widget::operation::focus(dialogs::EXPRESSION_ID),
-            iced::widget::operation::move_cursor_to_end(dialogs::EXPRESSION_ID),
-        ])
+        iced::widget::operation::focus(dialogs::EXPRESSION_ID)
     }
 
     /// Adds a copy of the selected column next to it.

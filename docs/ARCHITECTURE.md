@@ -156,7 +156,8 @@ veta-gui/src/
     text_cache.rs        grid text shaped once and placed by its top-left
                          corner, so every renderer clips it (decision 104)
   panes/                 formula bar, status bar, right-click menu,
-                         side_pane/ (steps, stats, file)
+                         side_pane/ (steps, stats, file), functions.rs
+                         (the function library beside formula boxes)
   dialogs/               one file per dialog; mod.rs has the shared
                          widgets and the StepDialog trait
   settings/              Settings dialog, config.toml, themes

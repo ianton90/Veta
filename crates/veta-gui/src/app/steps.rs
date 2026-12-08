@@ -155,6 +155,13 @@ impl App {
                 {
                     let (id, replace) = (*document, *replace);
                     let cancel = dialog.cancels(&message);
+                    // A function put into the formula: keep typing there.
+                    let inserted = matches!(
+                        message,
+                        StepMessage::Custom(dialogs::CustomMessage::Functions(
+                            crate::panes::FunctionsMessage::Insert(..)
+                        ))
+                    );
                     if let Some(step) = dialog.update(message) {
                         if let Err(e) = self.add_or_replace(id, replace, step) {
                             let unshown = match &mut self.dialog {
@@ -165,6 +172,8 @@ impl App {
                         }
                     } else if cancel {
                         self.dialog = None;
+                    } else if inserted {
+                        return iced::widget::operation::focus(dialogs::EXPRESSION_ID);
                     }
                 }
             }
