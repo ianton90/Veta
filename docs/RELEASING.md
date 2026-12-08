@@ -36,6 +36,13 @@
    scripts/release.sh aarch64-apple-darwin x86_64-apple-darwin         # on a Mac
    ```
 
+   On Windows, run it from Git Bash, or `scripts\release.cmd` from cmd or
+   PowerShell (it runs the script with Git for Windows' bash in the same
+   window; started as `release.sh` from cmd it opens in a window that
+   closes at the end). Targets are full Rust target names; with none it
+   builds for this machine (`x86_64-pc-windows-msvc` with the usual
+   toolchain, which needs the Visual Studio C++ Build Tools).
+
    Everything lands in `dist/` (not committed) with `SHA256SUMS`:
 
    | OS | Files |
@@ -50,7 +57,8 @@
    Tools: Windows from Linux needs `mingw-w64` (`rustup target add
    x86_64-pc-windows-gnu`) and `nsis`; the AppImage needs `appimagetool`
    (`$APPIMAGETOOL`, on `PATH`, or `~/.cache/veta-tools/appimagetool`); the
-   `.dmg` needs macOS. A missing tool skips that package with a warning.
+   `.dmg` needs macOS. The Windows `.zip` uses `zip`, `7z` or PowerShell,
+   whichever is found first. A missing tool skips that package with a warning.
 5. Try the packages on each OS, then publish the draft release and merge
    `dv` into `pr`.
 

@@ -28,9 +28,17 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 build=${VETA_BUILD_NUMBER:-$(git rev-list --count HEAD)}
 export VETA_BUILD_NUMBER=$build
 targets=("$@")
+host=$(rustc -vV | sed -n 's/^host: //p')
 if [[ ${#targets[@]} -eq 0 ]]; then
-    targets=("$(rustc -vV | sed -n 's/^host: //p')")
+    targets=("$host")
 fi
+known=$(rustc --print target-list)
+for target in "${targets[@]}"; do
+    if ! grep -qx -- "$target" <<<"$known"; then
+        echo "release: '$target' is not a Rust target. Give none to build for this machine ($host), or full names such as x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu, aarch64-apple-darwin." >&2
+        exit 1
+    fi
+done
 
 warn() { echo "release: warning: $*" >&2; }
 
@@ -42,8 +50,11 @@ native_path() {
 zip_dir() { # <zip> <dir>, from dist/
     if command -v zip >/dev/null; then
         zip -qr "$1" "$2"
-    else
+    elif command -v 7z >/dev/null; then
         7z a -tzip -bd -bso0 "$1" "$2"
+    else
+        # Git Bash on Windows has neither.
+        powershell.exe -NoProfile -Command "Compress-Archive -Path '$2' -DestinationPath '$1'"
     fi
 }
 
@@ -84,14 +95,20 @@ appimage() { # <bin dir> <arch>
 }
 
 installer() { # <bin dir> <arch>
-    if ! command -v makensis >/dev/null; then
+    local makensis
+    makensis=$(command -v makensis || true)
+    # NSIS's installer doesn't add it to PATH on Windows.
+    for dir in "/c/Program Files (x86)/NSIS" "/c/Program Files/NSIS"; do
+        [[ -z "$makensis" && -x "$dir/makensis.exe" ]] && makensis="$dir/makensis.exe"
+    done
+    if [[ -z "$makensis" ]]; then
         warn "makensis not found, skipping the Windows installer"
         return
     fi
     local src
     src=$(mktemp -d)
     cp "$1/veta.exe" "$1/veta-cli.exe" README.md LICENSE CHANGELOG.md "$src/"
-    (cd packaging/windows && makensis -V2 -DVERSION="$version" -DBUILD="$build" \
+    (cd packaging/windows && "$makensis" -V2 -DVERSION="$version" -DBUILD="$build" \
         -DSRC="$(native_path "$src")" \
         -DOUT="$(native_path "$root/dist/veta-$version-windows-$2.exe")" veta.nsi)
     rm -rf "$src"
@@ -132,7 +149,8 @@ for target in "${targets[@]}"; do
 done
 
 cd dist
-files=$(ls veta-* Veta-* 2>/dev/null | grep -v '^SHA256SUMS$' || true)
+# One listing: Windows sees veta-* and Veta-* as the same files.
+files=$(ls | grep -iE '^veta-' || true)
 if command -v sha256sum >/dev/null; then
     sha256sum $files > SHA256SUMS
 else
