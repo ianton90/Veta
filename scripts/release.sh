@@ -40,7 +40,8 @@ for target in "${targets[@]}"; do
     fi
 done
 
-warn() { echo "release: warning: $*" >&2; }
+skipped=()
+warn() { echo "release: warning: $*" >&2; skipped+=("$*"); }
 
 # A path for native Windows tools when running in Git Bash.
 native_path() {
@@ -90,7 +91,7 @@ appimage() { # <bin dir> <arch>
     # downloading it.
     local runtime=()
     [[ -n "${APPIMAGE_RUNTIME:-}" ]] && runtime=(--runtime-file "$APPIMAGE_RUNTIME")
-    ARCH=$2 "$tool" --appimage-extract-and-run --no-appstream "${runtime[@]}" "$appdir" "$out" >/dev/null
+    ARCH=$2 "$tool" --appimage-extract-and-run --no-appstream ${runtime[@]+"${runtime[@]}"} "$appdir" "$out" >/dev/null
     rm -rf "$(dirname "$appdir")"
 }
 
@@ -102,7 +103,7 @@ installer() { # <bin dir> <arch>
         [[ -z "$makensis" && -x "$dir/makensis.exe" ]] && makensis="$dir/makensis.exe"
     done
     if [[ -z "$makensis" ]]; then
-        warn "makensis not found, skipping the Windows installer"
+        warn "makensis not found, skipping the Windows installer (install NSIS: winget install NSIS.NSIS, or https://nsis.sourceforge.io)"
         return
     fi
     local src
@@ -157,3 +158,7 @@ else
     shasum -a 256 $files > SHA256SUMS
 fi
 cat SHA256SUMS
+# Said again at the end, where they are seen.
+for message in ${skipped[@]+"${skipped[@]}"}; do
+    echo "release: warning: $message" >&2
+done
