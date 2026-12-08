@@ -16,6 +16,11 @@ use crate::expr::{Expr, Invalid, Prepared, booleans, nulls_false};
 use crate::plan::{Context, Effect, Node, Planned, Rows, Selection, Step, Task};
 use crate::recipe::Op;
 
+/// Rows around a range read to compute differences and rolling windows for
+/// it alone, at most (or as many as the range has); past that their whole
+/// column is computed once.
+const AROUND: usize = 4096;
+
 /// `expr` as formula text.
 fn formula_text(expr: &Expr) -> Result<String> {
     expr.to_formula().ok_or_else(|| invalid!(NoFormulaText))
@@ -40,6 +45,34 @@ impl Formula {
             invalid,
             prepared: Mutex::new(None),
         }
+    }
+
+    /// Its whole-column results for `rows` of `input`: when they only look
+    /// at a few rows around each (differences, rolling windows) and aren't
+    /// computed yet, from those rows alone (#238); else over every row.
+    fn prepared_for(&self, input: &Arc<Node>, rows: Range<usize>) -> Result<Arc<Prepared>> {
+        if !self.expr.has_whole_column() {
+            return Ok(Arc::default());
+        }
+        if let Some(prepared) = self.cached(input) {
+            return Ok(prepared);
+        }
+        match self.expr.reach(input.schema())? {
+            Some((before, after)) if before + after <= AROUND.max(rows.len()) => Ok(Arc::new(
+                self.expr
+                    .prepare_rows(input, rows, (before, after), self.invalid)?,
+            )),
+            _ => self.prepared(input),
+        }
+    }
+
+    /// Its whole-column results over `input`, if computed.
+    fn cached(&self, input: &Arc<Node>) -> Option<Arc<Prepared>> {
+        let cache = self.prepared.lock().unwrap_or_else(|e| e.into_inner());
+        cache
+            .as_ref()
+            .filter(|(node, _)| node.upgrade().is_some_and(|n| Arc::ptr_eq(&n, input)))
+            .map(|(_, prepared)| prepared.clone())
     }
 
     /// Its whole-column results over `input`.
@@ -125,7 +158,8 @@ impl ColumnOp for Formula {
         schema: &Arc<Schema>,
         first_row: usize,
     ) -> Result<RecordBatch> {
-        let prepared = self.prepared(input)?;
+        let rows = first_row..first_row + batch.num_rows();
+        let prepared = self.prepared_for(input, rows)?;
         self.with_values(batch, schema, first_row, &prepared)
     }
 }
@@ -372,5 +406,46 @@ mod tests {
         assert!(out[0].end > 270_000, "{out:?}");
         let filtered = filter(&reversed, col("id").less(10));
         assert_eq!(ids(&filtered), (0..10).rev().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn windows_from_the_rows_around() {
+        use crate::expr::stats::{diff, pct_change, rolling_max, rolling_mean, rolling_sum};
+        let dir = TempDir::new();
+        let path = dir.path().join("small.parquet");
+        fixtures::large(&path, 20_000, 5_000);
+        let input = Node::empty()
+            .push(Arc::new(ReadParquet { path }), &lazy())
+            .unwrap();
+        let square = || col("id") * col("id");
+        let formulas = [
+            rolling_mean(square(), 5),
+            diff(square(), 3),
+            diff(square(), -2),
+            rolling_sum(diff(square(), 1), 4) + pct_change(col("value"), 2),
+            rolling_max(square(), 5_000),
+        ];
+        for expr in formulas {
+            let around = Arc::new(Formula::new("f".into(), expr.clone(), Invalid::Nan));
+            let node = input.push(around.clone(), &lazy()).unwrap();
+            let whole = Arc::new(Formula::new("f".into(), expr, Invalid::Nan));
+            whole.prepared(&input).unwrap();
+            let reference = input.push(whole, &lazy()).unwrap();
+            let f = node.schema().index_of("f").unwrap();
+            for range in [0..8, 4_996..5_004, 19_995..20_005] {
+                assert_eq!(
+                    node.read(range.clone(), &[f]).unwrap().column(0),
+                    reference.read(range.clone(), &[f]).unwrap().column(0),
+                    "{range:?}"
+                );
+            }
+            // Short windows don't compute the whole column; a long one
+            // does, once.
+            let computed = around.cached(&input).is_some();
+            assert_eq!(
+                computed,
+                around.expr.reach(input.schema()).unwrap().unwrap().0 > AROUND
+            );
+        }
     }
 }

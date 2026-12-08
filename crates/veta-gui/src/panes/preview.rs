@@ -1,8 +1,8 @@
 //! Live preview of a formula (#236): its values for a few rows, beside the
 //! columns it reads, computed on another thread once typing pauses. Only
-//! those rows are computed (the frame is read lazily), so a formula whose
-//! rows need every row (totals, ranks, running values) gets a note
-//! instead.
+//! those rows are computed (the frame is read lazily), with a few around
+//! them for differences and rolling windows (#238); a formula whose rows
+//! need every row (totals, ranks, running values) gets a note instead.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -223,7 +223,7 @@ impl PreviewJob {
         let frame = self.source.frame.lazy();
         let schema = frame.schema();
         let expr = veta_core::expr::parse(&self.formula, &schema)?;
-        if expr.reads_every_row() {
+        if expr.reads_every_row(&schema) {
             return Ok(Outcome::EveryRow);
         }
         let columns: Vec<String> = expr
@@ -327,13 +327,19 @@ mod tests {
     }
 
     #[test]
-    fn notes_formulas_over_every_row() {
+    fn notes_formulas_over_every_row_and_previews_windows() {
         let mut preview = Preview::new(frame(), 0, true);
         assert_eq!(outcome(&mut preview, "rank(x)"), Some(Outcome::EveryRow));
         assert_eq!(
             outcome(&mut preview, "x - mean(x)"),
             Some(Outcome::EveryRow)
         );
+        // Windows only need the rows around.
+        let Some(Outcome::Rows { rows, .. }) = outcome(&mut preview, "rolling_sum(x, 3)") else {
+            panic!("no rows");
+        };
+        let sums: Vec<_> = rows.iter().map(|r| r[1].clone()).collect();
+        assert_eq!(sums[..3], [None, None, Some("3.0".into())]);
     }
 
     #[test]

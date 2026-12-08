@@ -301,7 +301,7 @@
   "ST_DLG_METADATA_VALUE_PLACEHOLDER": "value",
   "ST_DLG_NEW_COLUMN": "New column",
   "ST_DLG_PREVIEW_BEFORE_STEP": "Preview of rows {rows} of the step's input (not the rows in sight)",
-  "ST_DLG_PREVIEW_EVERY_ROW": "No preview: the formula uses every row (totals, ranks, running or rolling values, differences), so its values are computed when it is applied.",
+  "ST_DLG_PREVIEW_EVERY_ROW": "No preview: the formula uses every row (totals, ranks or running values), so its values are computed when it is applied.",
   "ST_DLG_PREVIEW_IN_SIGHT": "Preview of rows {rows}, the rows in sight",
   "ST_DLG_PREVIEW_KEPT": "Kept",
   "ST_DLG_PREVIEW_NO_ROWS": "No rows to preview.",

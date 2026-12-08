@@ -29,6 +29,11 @@ use crate::plan::{Node, Progress, Task};
 enum Values {
     One(ArrayRef),
     Rows(Arc<Spool>),
+    /// For rows from `first` only ([`Expr::prepare_rows`]).
+    Around {
+        first: usize,
+        values: ArrayRef,
+    },
 }
 
 /// The results of an expression's whole-column operations over one input,
@@ -57,16 +62,93 @@ impl Prepared {
             Some(Values::Rows(spool)) => {
                 Ok(spool.read(first_row..first_row + rows)?.column(0).clone())
             }
+            Some(Values::Around { first, values }) => match first_row.checked_sub(*first) {
+                Some(at) if at + rows <= values.len() => Ok(values.slice(at, rows)),
+                _ => Err(invalid!(ComputeFirst)),
+            },
         }
     }
 }
 
 impl Expr {
-    /// Whether a row's value needs every row of the input: totals, ranks,
-    /// running and rolling values, differences. Without them, reading some
-    /// rows of a formula's step computes only those (a preview, #236).
-    pub fn reads_every_row(&self) -> bool {
-        self.has_whole_column()
+    /// Whether a row's value needs every row of the input over `schema`:
+    /// totals, ranks, running values. Otherwise reading some rows of a
+    /// formula's step computes only those and, for differences and rolling
+    /// windows, a few around them (a preview, #236, #238).
+    pub fn reads_every_row(&self, schema: &Schema) -> bool {
+        !matches!(self.reach(schema), Ok(Some(_)))
+    }
+
+    /// How many rows before and after a range its whole-column operations
+    /// need, when each only looks at the rows around a row (differences,
+    /// rolling windows; nested ones add up); `None` when one needs every
+    /// row.
+    pub(crate) fn reach(&self, schema: &Schema) -> Result<Option<(usize, usize)>> {
+        let mut calls = Vec::new();
+        self.whole_calls(&mut calls);
+        let (mut before, mut after) = (0, 0);
+        for (function, args) in &calls {
+            let types = args
+                .iter()
+                .map(|a| a.data_type(schema))
+                .collect::<Result<Vec<_>>>()?;
+            match function.pass(&types)? {
+                super::Pass::Window {
+                    before: b,
+                    after: a,
+                } => {
+                    before += b;
+                    after += a;
+                }
+                _ => return Ok(None),
+            }
+        }
+        Ok(Some((before, after)))
+    }
+
+    /// Its whole-column operations for rows `range` of `input` only, when
+    /// they reach `before` and `after` rows around ([`Expr::reach`]): each
+    /// is computed over the range widened by those, so the values its
+    /// outer operations take from it are right.
+    pub(crate) fn prepare_rows(
+        &self,
+        input: &Arc<Node>,
+        range: Range<usize>,
+        (before, after): (usize, usize),
+        invalid: Invalid,
+    ) -> Result<Prepared> {
+        let mut calls = Vec::new();
+        self.whole_calls(&mut calls);
+        let mut prepared = Prepared::default();
+        let args: Vec<Expr> = calls.iter().flat_map(|(_, a)| a.clone()).collect();
+        let positions = positions(&args, input)?;
+        let first = range.start.saturating_sub(before);
+        let wide = first..range.end + after;
+        let batch = match positions.is_empty() {
+            // Past the last row when that isn't known: as many as asked.
+            true => empty(wide.len().min(input.rows()?.saturating_sub(first)))?,
+            false => input.read(wide, &positions)?,
+        };
+        for (function, args) in calls {
+            let values = args
+                .iter()
+                .map(|a| a.eval_prepared(&batch, first, invalid, &prepared))
+                .collect::<Result<Vec<_>>>()?;
+            let rows = empty(batch.num_rows())?;
+            let at = Eval {
+                batch: &rows,
+                rows: batch.num_rows(),
+                first_row: first,
+                invalid,
+                prepared: &prepared,
+                items: None,
+            };
+            let values = function.eval(&values, &at)?;
+            prepared
+                .values
+                .insert(key(&function), Values::Around { first, values });
+        }
+        Ok(prepared)
     }
 
     /// Whether it has an operation over a whole column.
