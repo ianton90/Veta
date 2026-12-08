@@ -114,7 +114,7 @@ pub(crate) fn card<'a, Message: 'a>(
     tokens: Tokens,
     width: f32,
 ) -> Element<'a, Message> {
-    container(content)
+    let card = container(content)
         .padding(24)
         .width(width)
         .style(move |_theme: &Theme| {
@@ -126,13 +126,37 @@ pub(crate) fn card<'a, Message: 'a>(
                     width: 1.0,
                     radius: 8.0.into(),
                 })
-                .shadow(iced::Shadow {
-                    color: iced::Color::from_rgba(0.0, 0.0, 0.0, 0.25),
-                    offset: iced::Vector::new(0.0, 6.0),
-                    blur_radius: 24.0,
+        });
+    raised(card.into(), 8.0)
+}
+
+/// Room [`raised`] takes around its content on every side.
+pub(crate) const RAISE: f32 = 6.0;
+
+/// `content` (with corners of `radius`) over a soft shadow: rings of
+/// fading borders. Not iced's `Shadow`: the software renderer draws it
+/// outside the area being redrawn, so it piles up until the box is black
+/// (#237).
+pub(crate) fn raised<'a, Message: 'a>(
+    content: Element<'a, Message>,
+    radius: f32,
+) -> Element<'a, Message> {
+    const RINGS: [f32; 3] = [0.07, 0.04, 0.02];
+    let step = RAISE / RINGS.len() as f32;
+    RINGS.iter().enumerate().fold(content, |inner, (i, alpha)| {
+        let alpha = *alpha;
+        let ring_radius = radius + step * (i + 1) as f32;
+        container(inner)
+            .padding(step)
+            .style(move |_theme: &Theme| {
+                container::Style::default().border(Border {
+                    color: iced::Color::from_rgba(0.0, 0.0, 0.0, alpha),
+                    width: step,
+                    radius: ring_radius.into(),
                 })
-        })
-        .into()
+            })
+            .into()
+    })
 }
 
 /// Cancel and the dialog's action; `action` is the tag of its label.

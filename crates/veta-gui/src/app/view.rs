@@ -230,7 +230,9 @@ impl App {
                 panes::menu_sections(menu.target, rows, columns, column_type.as_ref(), line);
             // Opens up or to the left where it wouldn't fit below or right.
             let height = panes::menu_height(&sections, ui);
-            let mut position = menu.position;
+            // The menu's corner where it was clicked, its shadow around it.
+            let raise = dialogs::RAISE;
+            let mut position = menu.position - iced::Vector::new(raise, raise);
             if position.y + height > self.window_size.height {
                 position.y = (self.window_size.height - height).max(0.0);
             }

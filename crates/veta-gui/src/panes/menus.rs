@@ -412,7 +412,7 @@ pub fn context_menu<'a>(sections: Vec<Section>, ui: Ui) -> Element<'a, Message> 
             );
         }
     }
-    container(list)
+    let menu = container(list)
         .width(MENU_WIDTH)
         .padding(4)
         .style(move |_theme: &Theme| {
@@ -424,13 +424,8 @@ pub fn context_menu<'a>(sections: Vec<Section>, ui: Ui) -> Element<'a, Message> 
                     width: 1.0,
                     radius: 6.0.into(),
                 })
-                .shadow(iced::Shadow {
-                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.2),
-                    offset: iced::Vector::new(0.0, 3.0),
-                    blur_radius: 12.0,
-                })
-        })
-        .into()
+        });
+    crate::dialogs::raised(menu.into(), 6.0)
 }
 
 /// "ST_MENU_ADD_FIELD" for a struct column, "Add item/entry at the end" for a list
