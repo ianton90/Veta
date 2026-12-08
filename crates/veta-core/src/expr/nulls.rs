@@ -240,7 +240,7 @@ impl Function for Cast {
         {
             return Err(invalid!(
                 FormulaCastFailed,
-                row = at.first_row + i,
+                row = at.row(i),
                 value = text_of(args[0].as_ref(), i),
                 data_type = type_name(&self.to)
             ));

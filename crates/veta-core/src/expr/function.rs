@@ -122,9 +122,31 @@ pub(crate) struct Eval<'a> {
     pub(crate) invalid: Invalid,
     /// The results of whole-column operations.
     pub(crate) prepared: &'a super::Prepared,
+    /// Inside `list::map`/`filter`, each value's owner: the row of the
+    /// step's input its list is in, and a key for the item, apart from
+    /// the other items of that row. `None`: value `i` is row
+    /// `first_row + i`.
+    pub(crate) items: Option<&'a [(usize, u64)]>,
 }
 
 impl Eval<'_> {
+    /// The row of the step's input value `i` belongs to.
+    pub(crate) fn row(&self, i: usize) -> usize {
+        match self.items {
+            Some(items) => items[i].0,
+            None => self.first_row + i,
+        }
+    }
+
+    /// A key for value `i`, apart from every other value's: its row, or
+    /// for an item a key of its row and place.
+    pub(crate) fn key(&self, i: usize) -> u64 {
+        match self.items {
+            Some(items) => items[i].1,
+            None => (self.first_row + i) as u64,
+        }
+    }
+
     /// With [`Invalid::Fail`], an error at the first row where `result`
     /// has no value (null, NaN or infinity) although `function` got one in
     /// every argument: a division by zero, an overflow, a root of a
@@ -143,7 +165,7 @@ impl Eval<'_> {
         match (0..result.len()).find(|&i| missing(i) && given(i)) {
             Some(i) => Err(invalid!(
                 FormulaNoResult,
-                row = self.first_row + i,
+                row = self.row(i),
                 function = function
             )),
             None => Ok(()),

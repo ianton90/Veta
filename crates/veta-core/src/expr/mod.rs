@@ -235,6 +235,7 @@ impl Expr {
             first_row,
             invalid,
             prepared,
+            items: None,
         })
     }
 

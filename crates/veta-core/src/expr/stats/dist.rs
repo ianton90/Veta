@@ -343,7 +343,7 @@ impl Function for Prob {
         let built = self.dist.build()?;
         let result: ArrayRef = match self.ask {
             Ask::Rand(seed) => {
-                let draws = (0..at.rows).map(|i| unit_random(seed, (at.first_row + i) as u64));
+                let draws = (0..at.rows).map(|i| unit_random(seed, at.key(i)));
                 match &built {
                     Built::Cont(d) => {
                         Arc::new(Float64Array::from_iter_values(draws.map(|u| d.inv(u))))

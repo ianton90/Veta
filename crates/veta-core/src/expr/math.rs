@@ -547,9 +547,8 @@ impl Function for Row {
     }
 
     fn eval(&self, _args: &[ArrayRef], at: &Eval) -> Result<ArrayRef> {
-        let first = at.first_row as i64 + 1;
         Ok(Arc::new(Int64Array::from_iter_values(
-            first..first + at.rows as i64,
+            (0..at.rows).map(|i| at.row(i) as i64 + 1),
         )))
     }
 }

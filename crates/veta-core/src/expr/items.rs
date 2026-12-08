@@ -4,7 +4,8 @@
 //!
 //! Inside, `element()` is the item; other columns are the row's value,
 //! the same for each of its items. Whole-column operations (totals,
-//! ranks) can't be used on items.
+//! ranks) can't be used on items. Errors, `row()` and random draws
+//! inside name or follow the row the list is in.
 
 use std::sync::Arc;
 
@@ -80,6 +81,18 @@ impl Each {
     }
 }
 
+/// A key for item `place` of the value keyed `key` (SplitMix64's
+/// finaliser over both).
+fn mix(key: u64, place: u64) -> u64 {
+    let mut z = key
+        .rotate_left(32)
+        .wrapping_add(place)
+        .wrapping_add(0x9E37_79B9_7F4A_7C15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    z ^ (z >> 31)
+}
+
 /// The first whole-column operation in `expr`.
 fn whole_column(expr: &Expr) -> Option<String> {
     match &expr.0 {
@@ -132,12 +145,15 @@ impl Function for Each {
         }
         let list = lists(&args[0])?;
         let item = needs_list("list", list.data_type())?;
-        // Each item of a list that isn't null, with its row.
-        let (mut rows, mut positions) = (Vec::new(), Vec::new());
+        // Each item of a list that isn't null, with its value's position
+        // and its owner in the step's input (for errors, `row()` and
+        // random draws).
+        let (mut rows, mut positions, mut owners) = (Vec::new(), Vec::new(), Vec::new());
         for i in (0..at.rows).filter(|&i| list.is_valid(i)) {
-            for j in range(&list, i) {
+            for (place, j) in range(&list, i).enumerate() {
                 rows.push(i as u32);
                 positions.push(j as u32);
+                owners.push((at.row(i), mix(at.key(i), place as u64)));
             }
         }
         let items = take(list.values(), &UInt32Array::from(positions), None)?;
@@ -149,9 +165,14 @@ impl Function for Each {
         let schema = self.schema(item.data_type(), &types[1..]);
         let options = RecordBatchOptions::new().with_row_count(Some(items.len()));
         let batch = RecordBatch::try_new_with_options(Arc::new(schema), columns, &options)?;
-        let result = self
-            .body
-            .eval_prepared(&batch, 0, at.invalid, &Prepared::default())?;
+        let result = self.body.eval_at(&Eval {
+            batch: &batch,
+            rows: batch.num_rows(),
+            first_row: 0,
+            invalid: at.invalid,
+            prepared: &Prepared::default(),
+            items: Some(&owners),
+        })?;
         let lengths = (0..at.rows).map(|i| match list.is_valid(i) {
             true => range(&list, i).len(),
             false => 0,

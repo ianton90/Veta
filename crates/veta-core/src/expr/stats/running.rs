@@ -421,6 +421,7 @@ impl Function for Rolling {
             first_row: at.first_row + skip,
             invalid: at.invalid,
             prepared: at.prepared,
+            items: at.items.map(|items| &items[skip..]),
         };
         let rest = result.slice(skip, result.len() - skip);
         after.check(self.name(), &[x.slice(skip, x.len() - skip)], &rest)?;

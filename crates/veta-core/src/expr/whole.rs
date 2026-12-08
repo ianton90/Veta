@@ -160,6 +160,7 @@ impl Over<'_> {
             first_row,
             invalid: self.invalid,
             prepared: self.prepared,
+            items: None,
         }
     }
 
@@ -210,6 +211,7 @@ impl Over<'_> {
                 first_row: wide.start,
                 invalid,
                 prepared: &prepared,
+                items: None,
             };
             let values = function.eval(&args, &at)?;
             Ok(values.slice(window.start - wide.start, window.len()))

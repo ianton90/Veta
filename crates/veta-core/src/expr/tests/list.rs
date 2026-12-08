@@ -181,3 +181,37 @@ fn json_text_to_structs() {
         ErrorCode::FormulaCastFailed
     );
 }
+
+#[test]
+fn items_follow_their_row() {
+    use crate::expr::list::element;
+    use crate::expr::{math, stats};
+    // Errors name the row the list is in (the test batch starts at row
+    // 100), not the item's place among the batch's items.
+    let row_of = |expr: Expr| match eval_with(expr, Invalid::Fail) {
+        Err(Error::Invalid(e)) => e.arg("row").map(str::to_owned),
+        other => panic!("expected an error, got {other:?}"),
+    };
+    // sqrt(-7) is the third item, in row 101.
+    assert_eq!(
+        row_of(list::map(ab(), math::sqrt(element()))),
+        Some("101".into())
+    );
+    let cast = list::map(list::of([col("s")]), element().cast(DataType::Int64));
+    assert_eq!(row_of(cast), Some("100".into()));
+    // row() is the list's row.
+    assert_eq!(row(list::map(ab(), math::row())), ["101", "101"]);
+    // Draws differ between a row's items, and don't depend on how rows
+    // are read.
+    let draws = list::map(ab(), stats::rand(stats::normal(0.0, 1.0), 7));
+    let all = eval(draws.clone());
+    let all = all.as_list::<i32>();
+    let first = all.value(0);
+    let first = first.as_primitive::<Float64Type>();
+    assert_ne!(first.value(0), first.value(1));
+    let part = draws.eval(&batch().slice(2, 2), 102, Invalid::Nan).unwrap();
+    assert_eq!(
+        part.as_list::<i32>().value(0).as_ref(),
+        all.value(2).as_ref()
+    );
+}
