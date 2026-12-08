@@ -198,6 +198,7 @@ impl App {
                 (None, dialog.with_at(at))
             }
         };
+        let dialog = self.with_preview(id, dialog, level);
         self.open_step_dialog(id, dialog, replace);
         iced::widget::operation::focus(dialogs::EXPRESSION_ID)
     }

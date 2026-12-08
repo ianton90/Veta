@@ -349,6 +349,11 @@ impl GridView {
     }
 
     /// The selected cell as (row, document column).
+    /// The first row in sight.
+    pub fn first_row(&self) -> usize {
+        self.first_row
+    }
+
     pub fn selected(&self) -> Option<(usize, usize)> {
         // A file with rows but no columns can have a row but no cell.
         let (r, c) = self.selected?;

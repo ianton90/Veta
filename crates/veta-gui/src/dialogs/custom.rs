@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::panes::{Functions, FunctionsMessage};
+use crate::panes::{Functions, FunctionsMessage, Preview};
 use iced::widget::text_editor::{self, Action, Binding, Edit, Motion};
 use iced::widget::{column, text_editor as editor};
 
@@ -19,6 +19,8 @@ pub struct CustomDialog {
     /// inserts there).
     expression: text_editor::Content,
     functions: Functions,
+    /// Its values for a few rows, as it is typed.
+    preview: Preview,
     /// What values it can't compute become; kept from an edited step.
     invalid: Invalid,
     /// Where a new column goes (otherwise at the end).
@@ -55,6 +57,7 @@ impl CustomDialog {
             name,
             expression,
             functions: Functions::default(),
+            preview: Preview::default(),
             invalid,
             at: None,
             filter: false,
@@ -71,6 +74,23 @@ impl CustomDialog {
         dialog.filter = true;
         dialog.recheck();
         dialog
+    }
+
+    /// Previews the formula on rows of `frame` (its step's input) from
+    /// `first_row`; `in_sight`: those the grid shows.
+    pub fn with_preview(
+        mut self,
+        frame: veta_core::DataFrame,
+        first_row: usize,
+        in_sight: bool,
+    ) -> Self {
+        let preview = Preview::new(frame, first_row, in_sight);
+        self.preview = match self.filter {
+            true => preview.for_filter(),
+            false => preview,
+        };
+        self.recheck();
+        self
     }
 
     /// Puts a new column at `at`.
@@ -114,6 +134,7 @@ impl CustomDialog {
                     false => Ok(tr_with("ST_DLG_CUSTOM_RESULT", &[("type", &type_name(&t))])),
                 })
         };
+        self.preview.request(&formula, self.check.is_ok());
     }
 
     pub fn set_error(&mut self, error: String) {
@@ -216,6 +237,7 @@ impl CustomDialog {
         if let Some(error) = &self.error {
             body = body.push(text(error).style(iced::widget::text::danger));
         }
+        body = body.push(self.preview.view(tokens));
         body = body.push(buttons(
             "ST_COMMON_OK",
             CustomMessage::Cancel,
@@ -278,6 +300,14 @@ impl StepDialog for CustomDialog {
     fn set_error(&mut self, error: String) -> Option<String> {
         CustomDialog::set_error(self, error);
         None
+    }
+
+    fn preview_job(&mut self) -> Option<crate::panes::PreviewJob> {
+        self.preview.job()
+    }
+
+    fn preview_done(&mut self, generation: u64, outcome: crate::panes::Outcome) {
+        self.preview.done(generation, outcome);
     }
 
     #[cfg(test)]

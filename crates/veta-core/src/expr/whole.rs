@@ -62,6 +62,13 @@ impl Prepared {
 }
 
 impl Expr {
+    /// Whether a row's value needs every row of the input: totals, ranks,
+    /// running and rolling values, differences. Without them, reading some
+    /// rows of a formula's step computes only those (a preview, #236).
+    pub fn reads_every_row(&self) -> bool {
+        self.has_whole_column()
+    }
+
     /// Whether it has an operation over a whole column.
     pub(crate) fn has_whole_column(&self) -> bool {
         match &self.0 {

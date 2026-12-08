@@ -62,7 +62,9 @@ impl App {
                 Some(filter) => (Some(i), Some(filter)),
                 // Written by hand (in a recipe): edited as a formula.
                 None => {
-                    self.open_step_dialog(id, CustomDialog::filter(schema, condition), Some(i));
+                    let dialog = CustomDialog::filter(schema, condition);
+                    let dialog = self.with_preview(id, dialog, i);
+                    self.open_step_dialog(id, dialog, Some(i));
                     return iced::widget::operation::focus(dialogs::EXPRESSION_ID);
                 }
             },

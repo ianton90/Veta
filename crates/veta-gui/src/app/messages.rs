@@ -61,6 +61,8 @@ pub(crate) enum Message {
     CloseMenu,
     /// For the open step dialog (see [`StepDialog`]).
     Step(StepMessage),
+    /// A formula preview of the open step dialog was computed (#236).
+    FormulaPreview(u64, crate::panes::Outcome),
     Rows(RowsMessage),
     /// Progress (0–1) of background job `u64`.
     ComputeProgress(DocumentId, u64, f32),
@@ -180,6 +182,7 @@ impl Message {
             M::Rows(..) => Area::Rows,
             M::OpenSummary | M::StatsProgress(..) | M::StatsDone(..) => Area::Stats,
             M::Step(..)
+            | M::FormulaPreview(..)
             | M::ComputeProgress(..)
             | M::ComputeDone(..)
             | M::CancelCompute

@@ -365,6 +365,7 @@ impl App {
             self.schedule_compute(),
             self.schedule_stats(),
             self.schedule_reads(),
+            self.schedule_preview(),
         ])
     }
 

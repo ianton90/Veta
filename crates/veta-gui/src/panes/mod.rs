@@ -25,12 +25,14 @@ use veta_core::stats::ColumnStats;
 mod formula_bar;
 mod functions;
 mod menus;
+mod preview;
 mod side_pane;
 mod status_bar;
 
 pub use formula_bar::*;
 pub use functions::{Functions, FunctionsMessage};
 pub use menus::*;
+pub use preview::{Outcome, Preview, PreviewJob};
 pub use side_pane::*;
 pub use status_bar::*;
 

@@ -177,6 +177,11 @@ impl App {
                     }
                 }
             }
+            Message::FormulaPreview(generation, outcome) => {
+                if let Some(Dialog::Step { dialog, .. }) = &mut self.dialog {
+                    dialog.preview_done(generation, outcome);
+                }
+            }
             Message::ComputeProgress(id, job, progress) => {
                 if let Some(c) = &mut self.computing
                     && c.document == id
@@ -283,6 +288,45 @@ impl App {
     }
 
     /// Opens a dialog that adds a step, or edits the step at `replace`.
+    /// `dialog` previewing its formula on the input of a step at `level`
+    /// (the grid's rows in sight when that is the data shown).
+    pub(crate) fn with_preview(
+        &self,
+        id: DocumentId,
+        dialog: CustomDialog,
+        level: usize,
+    ) -> CustomDialog {
+        let Some(doc) = self.workbook.get(id) else {
+            return dialog;
+        };
+        let grid = self.tab(id).map(|t| &t.grid);
+        let in_sight = level == doc.evaluated_steps()
+            && grid.is_some_and(|g| g.preview().is_none() && g.filter().is_none());
+        let first_row = grid.map_or(0, |g| g.first_row());
+        dialog.with_preview(doc.frame_at(level), first_row, in_sight)
+    }
+
+    /// Computes the open dialog's formula preview on its own thread, once
+    /// asked for (#236).
+    pub(crate) fn schedule_preview(&mut self) -> Task<Message> {
+        let Some(Dialog::Step { dialog, .. }) = &mut self.dialog else {
+            return Task::none();
+        };
+        let Some(job) = dialog.preview_job() else {
+            return Task::none();
+        };
+        let generation = job.generation;
+        let (sender, receiver) = iced::futures::channel::oneshot::channel();
+        std::thread::spawn(move || {
+            if let Some(outcome) = job.run() {
+                let _ = sender.send(outcome);
+            }
+        });
+        // A preview overtaken by a newer one sends nothing.
+        Task::perform(receiver, move |outcome| outcome.ok())
+            .and_then(move |outcome| Task::done(Message::FormulaPreview(generation, outcome)))
+    }
+
     pub(crate) fn open_step_dialog(
         &mut self,
         id: DocumentId,

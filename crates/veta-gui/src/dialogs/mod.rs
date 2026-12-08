@@ -88,6 +88,12 @@ pub trait StepDialog: std::fmt::Debug {
     fn set_error(&mut self, error: String) -> Option<String> {
         Some(error)
     }
+    /// A formula preview to compute, once asked for (#236).
+    fn preview_job(&mut self) -> Option<crate::panes::PreviewJob> {
+        None
+    }
+    /// The preview `generation` computed `outcome`.
+    fn preview_done(&mut self, _generation: u64, _outcome: crate::panes::Outcome) {}
     /// The dialog itself, for tests that look inside it.
     #[cfg(test)]
     fn as_any(&self) -> &dyn std::any::Any;

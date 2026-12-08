@@ -168,7 +168,7 @@ impl Expr {
     }
 
     /// The columns it reads, each once, in the order they appear.
-    pub(crate) fn columns(&self) -> Vec<String> {
+    pub fn columns(&self) -> Vec<String> {
         let mut names = Vec::new();
         self.collect_columns(&mut names);
         names
