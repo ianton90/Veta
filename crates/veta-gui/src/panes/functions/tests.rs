@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use veta_core::arrow::array::{Int64Array, RecordBatch};
+use veta_core::arrow::array::{Float64Array, Int64Array, RecordBatch};
 use veta_core::arrow::datatypes::{DataType, Field, Schema, SchemaRef};
 
 use super::*;
@@ -11,18 +11,27 @@ use crate::i18n::FALLBACK;
 
 const LANGUAGES: [&str; 2] = ["en-GB", "es-ES"];
 
-/// The groups described so far (#234).
-const DESCRIBED: [&str; 4] = ["", "math", "text", "date"];
-
+/// Examples name these columns.
 fn schema() -> SchemaRef {
-    Arc::new(Schema::new(vec![Field::new("one", DataType::Int64, true)]))
+    Arc::new(Schema::new(vec![
+        Field::new("one", DataType::Int64, true),
+        Field::new("price", DataType::Float64, true),
+        Field::new("qty", DataType::Int64, true),
+    ]))
 }
 
 /// `formula`'s value as the grid shows it, over one row.
 fn result(formula: &str) -> Result<String, String> {
     let schema = schema();
-    let batch = RecordBatch::try_new(schema.clone(), vec![Arc::new(Int64Array::from(vec![1]))])
-        .map_err(|e| e.to_string())?;
+    let batch = RecordBatch::try_new(
+        schema.clone(),
+        vec![
+            Arc::new(Int64Array::from(vec![1])),
+            Arc::new(Float64Array::from(vec![2.5])),
+            Arc::new(Int64Array::from(vec![3])),
+        ],
+    )
+    .map_err(|e| e.to_string())?;
     let expr = veta_core::expr::parse(formula, &schema).map_err(|e| e.to_string())?;
     let values = veta_core::DataFrame::from_batches(schema, vec![batch])
         .and_then(|f| f.apply_formula("r", expr, veta_core::Invalid::Nan))
@@ -34,11 +43,11 @@ fn result(formula: &str) -> Result<String, String> {
 }
 
 #[test]
-fn main_groups_are_described_in_every_language() {
+fn every_function_is_described_in_every_language() {
     let translations = Translations::load(FALLBACK);
     let entries = entries();
     for language in LANGUAGES {
-        for entry in entries.iter().filter(|e| DESCRIBED.contains(&e.module)) {
+        for entry in &entries {
             let tag = entry.tag();
             assert!(
                 translations.text(&tag, language).is_some(),
@@ -72,21 +81,28 @@ fn main_groups_are_described_in_every_language() {
 #[test]
 fn every_example_gives_its_result() {
     let translations = Translations::load(FALLBACK);
+    let mut wrong = Vec::new();
     for language in LANGUAGES {
         for entry in entries() {
             let tag = format!("{}_EX", entry.tag());
             let Some(example) = translations.text(&tag, language) else {
                 continue;
             };
-            // Examples without a result (today(), now()) only parse.
-            match example.split_once(" → ") {
-                Some((formula, expected)) => {
-                    assert_eq!(result(formula).as_deref(), Ok(expected), "{language} {tag}")
+            // Examples without a result (today(), [price]) only run.
+            let (formula, expected) = match example.split_once(" → ") {
+                Some((formula, expected)) => (formula, Some(expected)),
+                None => (example, None),
+            };
+            match (result(formula), expected) {
+                (Ok(got), Some(expected)) if got != expected => {
+                    wrong.push(format!("{language} {tag}: {got}"))
                 }
-                None => assert!(result(example).is_ok(), "{language} {tag}"),
+                (Err(e), _) => wrong.push(format!("{language} {tag}: {e}")),
+                _ => {}
             }
         }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]
