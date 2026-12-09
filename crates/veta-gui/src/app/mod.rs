@@ -150,10 +150,11 @@ impl Startup {
         let dir = config::config_dir();
         let config_path = dir.as_ref().map(|d| d.join("config.toml"));
         let themes_dir = dir.as_ref().map(|d| d.join("themes"));
-        let (config, config_error) = match &config_path {
+        let (mut config, config_error) = match &config_path {
             Some(path) => Config::load(path),
             None => (Config::default(), None),
         };
+        config.tidy_recent();
         // Messages from here on are in the chosen language.
         crate::i18n::Translations::set_language(config.language());
         let (themes, mut errors) = theme::load_all(themes_dir.as_deref());

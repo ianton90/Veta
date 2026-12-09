@@ -248,6 +248,14 @@ impl App {
             if self.opening.contains(&path) {
                 continue;
             }
+            if !path.exists() && self.config.recent_files.contains(&path) {
+                // A recent file deleted or moved since.
+                self.config.remove_recent(&path);
+                self.save_config();
+                self.errors
+                    .push(tr_with("ST_MSG_RECENT_GONE", &[("path", &path.display())]));
+                continue;
+            }
             let format = veta_core::convert::ImportFormat::from_path(&path);
             if format == Some(veta_core::convert::ImportFormat::Csv) {
                 // Asks how to read it; one dialog at a time.

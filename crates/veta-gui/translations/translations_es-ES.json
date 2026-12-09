@@ -936,6 +936,7 @@
   "ST_MSG_IMPORT_FAILED": "No se pudo importar {path}: {error}",
   "ST_MSG_OPEN_FAILED": "No se pudo abrir {path}: {error}",
   "ST_MSG_PASTE_WHERE": "Selecciona primero dónde pegar.",
+  "ST_MSG_RECENT_GONE": "{path} ya no existe. Se quitó de los archivos recientes.",
   "ST_MSG_RECIPE_EMPTY": "La receta no tiene pasos.",
   "ST_MSG_RECIPE_LOAD_FAILED": "No se pudo cargar la receta: {error}",
   "ST_MSG_RECIPE_SAVE_FAILED": "No se pudo guardar la receta: {error}",

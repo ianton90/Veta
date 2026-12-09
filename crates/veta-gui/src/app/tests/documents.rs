@@ -30,6 +30,23 @@ fn opening_adds_and_focuses_tabs() {
 }
 
 #[test]
+fn a_recent_file_that_is_gone_leaves_the_list() {
+    let dir = TempDir::new();
+    let a = dir.join("a.parquet");
+    fixtures::all_types(&a);
+    let mut app = app_with(&[]);
+    app.config.add_recent(&a);
+    let a = app.config.recent_files[0].clone();
+    std::fs::remove_file(&a).unwrap();
+
+    let _ = app.update(Message::FilesPicked(vec![a.clone()]));
+    assert!(app.opening.is_empty());
+    assert!(app.config.recent_files.is_empty());
+    assert_eq!(app.errors.len(), 1);
+    assert!(app.errors[0].contains("a.parquet"));
+}
+
+#[test]
 fn opening_an_open_file_focuses_it() {
     let dir = TempDir::new();
     let a = dir.join("a.parquet");

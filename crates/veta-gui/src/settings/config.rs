@@ -184,6 +184,24 @@ impl Config {
         self.recent_files.truncate(MAX_RECENT);
     }
 
+    /// Takes `path` off the recent files list.
+    pub fn remove_recent(&mut self, path: &Path) {
+        self.recent_files.retain(|p| p != path);
+    }
+
+    /// Drops recent files that no longer exist and writes the others as
+    /// people do (older configs kept Windows' `\\?\` prefix).
+    pub fn tidy_recent(&mut self) {
+        let mut kept: Vec<PathBuf> = Vec::new();
+        for path in std::mem::take(&mut self.recent_files) {
+            let path = crate::platform::files::plain_path(path);
+            if path.exists() && !kept.contains(&path) {
+                kept.push(path);
+            }
+        }
+        self.recent_files = kept;
+    }
+
     /// Reads the config file. A missing file gives the defaults; a broken one
     /// gives the defaults and an error message.
     pub fn load(path: &Path) -> (Self, Option<String>) {
@@ -273,6 +291,19 @@ mod tests {
         let (config, error) = Config::load(&path);
         assert_eq!(config, Config::default());
         assert!(error.unwrap().contains("config.toml"));
+    }
+
+    #[test]
+    fn tidying_drops_recent_files_that_are_gone() {
+        let dir = TempDir::new();
+        let kept = dir.join("kept.parquet");
+        std::fs::write(&kept, b"").unwrap();
+        let mut config = Config {
+            recent_files: vec![dir.join("gone.parquet"), kept.clone(), kept.clone()],
+            ..Config::default()
+        };
+        config.tidy_recent();
+        assert_eq!(config.recent_files, vec![kept]);
     }
 
     #[test]
