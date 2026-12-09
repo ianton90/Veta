@@ -321,6 +321,13 @@ impl App {
                 key: keyboard::Key::Named(keyboard::key::Named::Escape),
                 ..
             }) => Some(Message::Escape),
+            iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(named),
+                modifiers,
+                ..
+            }) if modifiers.is_empty() && Action::for_named_key(named).is_some() => {
+                Action::for_named_key(named).map(Message::Action)
+            }
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })
                 if modifiers.command() && status == event::Status::Ignored =>
             {

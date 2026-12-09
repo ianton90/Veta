@@ -315,7 +315,10 @@ pub(super) fn groups(tab: Tab) -> Vec<Group> {
             ),
             group(
                 "ST_RIBBON_GROUP_HELP",
-                vec![large(A::About, "ST_RIBBON_BTN_ABOUT", Icon::Info)],
+                vec![
+                    large(A::Shortcuts, "ST_RIBBON_BTN_SHORTCUTS", Icon::Keyboard),
+                    large(A::About, "ST_RIBBON_BTN_ABOUT", Icon::Info),
+                ],
             ),
         ],
     }

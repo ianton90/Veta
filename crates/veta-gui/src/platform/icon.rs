@@ -57,6 +57,7 @@ pub enum Icon {
     Sliders,
     Help,
     Info,
+    Keyboard,
     ChevronUp,
     ChevronDown,
     ChevronRight,
@@ -125,6 +126,7 @@ impl Icon {
             Icon::Sliders => 0xe29a,         // sliders-horizontal
             Icon::Help => 0xe082,            // circle-help
             Icon::Info => 0xe0f9,            // info
+            Icon::Keyboard => 0xe284,        // keyboard
             Icon::ChevronUp => 0xe070,       // chevron-up
             Icon::ChevronDown => 0xe06d,     // chevron-down
             Icon::ChevronRight => 0xe06f,    // chevron-right

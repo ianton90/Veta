@@ -66,6 +66,7 @@ impl App {
                     self.current_theme(),
                 ))))
             }
+            Action::Shortcuts => self.dialog = Some(Dialog::Shortcuts),
             Action::About => self.dialog = Some(Dialog::About),
             _ => unreachable!("handled by its area"),
         }

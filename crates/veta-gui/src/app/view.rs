@@ -260,6 +260,7 @@ impl App {
                 settings::view(draft, &self.themes, self.themes_dir.as_deref(), ui.tokens)
                     .map(Message::Settings)
             }
+            Dialog::Shortcuts => dialogs::shortcuts(Message::CloseDialog, ui.tokens),
             Dialog::About => settings::about(Message::CloseDialog, ui.tokens),
             Dialog::Summary { document } => {
                 let view = self.stats_view(*document, true);

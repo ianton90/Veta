@@ -159,13 +159,14 @@ veta-gui/src/
                          side_pane/ (steps, stats, file), functions.rs
                          (the function library beside formula boxes),
                          preview.rs (a formula's values on rows in sight)
-  dialogs/               one file per dialog; mod.rs has the shared
+  dialogs/               one file per dialog (shortcuts.rs lists the
+                         keyboard shortcuts); mod.rs has the shared
                          widgets and the StepDialog trait
   settings/              Settings dialog, config.toml, themes
   platform/              native file dialogs, single instance, system
                          language, icon font
   ribbon/                the ribbon: mod.rs (Actions, tabs, what is
-                         enabled), layout.rs (each tab's groups), view.rs
+                         enabled, the shortcut tables), layout.rs (each tab's groups), view.rs
   fonts.rs               installed fonts, interface font and size, text
                          widgets that use them
   i18n/                  translations: mod.rs (tag → language → text, tr),

@@ -257,6 +257,7 @@ pub(crate) enum Dialog {
         replace: Option<usize>,
     },
     Settings(Box<Draft>),
+    Shortcuts,
     About,
     /// Statistics of every column of a document.
     Summary {

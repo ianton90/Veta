@@ -73,6 +73,7 @@ pub enum Action {
     ZoomOut,
     ZoomReset,
     Settings,
+    Shortcuts,
     About,
 }
 
@@ -92,15 +93,30 @@ pub const SHORTCUTS: &[(Action, &str, bool, &str)] = &[
     (Action::Cut, "x", false, "Ctrl+X"),
     (Action::Paste, "v", false, "Ctrl+V"),
     (Action::Settings, ",", false, "Ctrl+,"),
+    (Action::ZoomReset, "0", false, "Ctrl+0"),
 ];
+
+/// Function keys (without Ctrl): the action, the key and its label.
+pub const F_KEYS: &[(Action, iced::keyboard::key::Named, &str)] =
+    &[(Action::Shortcuts, iced::keyboard::key::Named::F1, "F1")];
 
 impl Action {
     /// The action's shortcut, as shown.
     pub fn shortcut(self) -> Option<&'static str> {
         SHORTCUTS
             .iter()
-            .find(|(action, ..)| *action == self)
-            .map(|(.., label)| *label)
+            .map(|(action, .., label)| (action, label))
+            .chain(F_KEYS.iter().map(|(action, _, label)| (action, label)))
+            .find(|(action, _)| **action == self)
+            .map(|(_, label)| *label)
+    }
+
+    /// The action bound to function key `key`.
+    pub fn for_named_key(key: iced::keyboard::key::Named) -> Option<Action> {
+        F_KEYS
+            .iter()
+            .find(|(_, k, _)| *k == key)
+            .map(|(action, ..)| *action)
     }
 
     /// The action bound to Ctrl (Cmd) + `key`, with or without Shift.
@@ -185,6 +201,7 @@ impl Action {
             | A::ZoomOut
             | A::ZoomReset
             | A::Settings
+            | A::Shortcuts
             | A::About => Area::App,
         }
     }
