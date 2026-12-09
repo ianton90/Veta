@@ -888,6 +888,7 @@
   "ST_KEYS_SECTION_TABLE": "Table",
   "ST_KEYS_SETTINGS": "Settings",
   "ST_KEYS_SHORTCUTS": "This list",
+  "ST_KEYS_TAB": "Next or previous box to type in",
   "ST_KEYS_TABLE_ENDS": "First or last row",
   "ST_KEYS_TITLE": "Keyboard shortcuts",
   "ST_KEYS_TOGGLE": "Open or close a struct, list or map",

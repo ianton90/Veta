@@ -55,6 +55,9 @@ pub(crate) enum Message {
     CloseAnswer(CloseAnswer),
     /// Esc: closes a dialog or cancels an edit.
     Escape,
+    /// Tab (or Shift+Tab, `true`) no widget used: focus the next (previous)
+    /// control, within the dialog if one is open.
+    Tab(bool),
     EditInput(String),
     CommitEdit,
     Menu(MenuItem),
@@ -202,6 +205,7 @@ impl Message {
             | M::LanguageChanged(_)
             | M::CloseDialog
             | M::Escape
+            | M::Tab(_)
             | M::RowsRead(..)
             | M::SideTab(_)
             | M::SystemMode(_) => Area::App,

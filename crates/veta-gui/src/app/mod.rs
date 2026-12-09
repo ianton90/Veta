@@ -66,6 +66,9 @@ pub(crate) const FORMULA_ID: iced::widget::Id = iced::widget::Id::new("formula")
 /// Id of the text input drawn inside the cell being edited.
 pub(crate) const EDITOR_ID: iced::widget::Id = iced::widget::Id::new("cell-editor");
 
+/// The open dialog's frame: Tab moves focus only within it.
+pub(crate) const DIALOG_ID: iced::widget::Id = iced::widget::Id::new("dialog");
+
 /// How long the cell editor flashes after refused input.
 const FLASH: std::time::Duration = std::time::Duration::from_millis(500);
 
@@ -312,6 +315,19 @@ impl App {
         }
     }
 
+    /// Focuses the next (or, `back`, previous) control that takes the
+    /// keyboard: inside the open dialog, else anywhere in the window.
+    fn move_focus(&self, back: bool) -> Task<Message> {
+        use iced::advanced::widget::operate;
+        use iced::advanced::widget::operation::{focusable, scope};
+        match (self.dialog.is_some(), back) {
+            (true, false) => operate(scope(DIALOG_ID, focusable::focus_next())),
+            (true, true) => operate(scope(DIALOG_ID, focusable::focus_previous())),
+            (false, false) => iced::widget::operation::focus_next(),
+            (false, true) => iced::widget::operation::focus_previous(),
+        }
+    }
+
     fn subscription(&self) -> Subscription<Message> {
         let events = event::listen_with(|event, status, _window| match event {
             iced::Event::Window(window::Event::FileDropped(path)) => {
@@ -321,6 +337,13 @@ impl App {
                 key: keyboard::Key::Named(keyboard::key::Named::Escape),
                 ..
             }) => Some(Message::Escape),
+            iced::Event::Keyboard(keyboard::Event::KeyPressed {
+                key: keyboard::Key::Named(keyboard::key::Named::Tab),
+                modifiers,
+                ..
+            }) if status == event::Status::Ignored && !modifiers.command() => {
+                Some(Message::Tab(modifiers.shift()))
+            }
             iced::Event::Keyboard(keyboard::Event::KeyPressed {
                 key: keyboard::Key::Named(named),
                 modifiers,
@@ -513,6 +536,7 @@ impl App {
                 }
             },
             Message::SideTab(side) => self.side_tab = side,
+            Message::Tab(back) => return self.move_focus(back),
             Message::Escape => {
                 // Close the innermost thing that is open.
                 if self.menu.take().is_some() {

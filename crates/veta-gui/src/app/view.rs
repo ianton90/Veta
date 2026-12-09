@@ -290,7 +290,7 @@ impl App {
         stack![
             window,
             opaque(
-                mouse_area(center(opaque(card)).style(|_theme: &Theme| {
+                mouse_area(center(opaque(card)).id(DIALOG_ID).style(|_theme: &Theme| {
                     container::Style::default().background(Color::from_rgba(0.0, 0.0, 0.0, 0.35))
                 }))
                 .on_press(Message::CloseDialog)
