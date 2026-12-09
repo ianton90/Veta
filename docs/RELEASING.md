@@ -64,11 +64,18 @@
 
 ## Packages
 
-- **Windows installer** (`packaging/windows/veta.nsi`): installs for the
-  current user into `%LOCALAPPDATA%\Programs\Veta` without admin rights,
-  adds a Start menu entry, an uninstaller (Settings → Apps), and optionally
-  opens `.parquet`/`.parq` files with Veta and adds the folder to the user
-  `PATH` for `veta-cli`. If another app was already chosen for `.parquet`,
+- **Windows installer** (`packaging/windows/veta.nsi`): installs for
+  everyone into `Program Files\Veta` (the default; Windows asks for
+  administrator rights) or just for the current user into
+  `%LOCALAPPDATA%\Programs\Veta`; users who aren't administrators get the
+  latter. It adds a Start menu entry, an uninstaller (Settings → Apps), and
+  optionally opens `.parquet`/`.parq` files with Veta and adds the folder to
+  the `PATH` (the machine's or the user's) for `veta-cli`. Before copying
+  anything it asks to close Veta if it is running from the chosen folder,
+  and removes (with its own uninstaller, once the user agrees) a Veta
+  installed in another folder or for the other choice, so there is never
+  more than one. Command line: `/AllUsers` or `/CurrentUser`, `/S`,
+  `/D=<folder>`. If another app was already chosen for `.parquet`,
   Windows keeps it until the user picks Veta (Open with → Always). Settings in
   `%APPDATA%\veta` survive uninstalling. `veta.exe` carries the icon and
   version info (file version `X.Y.Z.BUILD`) from `crates/veta/build.rs`.
