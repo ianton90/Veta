@@ -29,6 +29,8 @@ pub struct Draft {
     font_search: String,
     /// The font the theme gives (shown for [`FontChoice::Theme`]).
     theme_font: Font,
+    /// The theme's interface text size, used when none is typed.
+    theme_size: f32,
     font_size: String,
     table_font_size: String,
     memory_mib: String,
@@ -172,6 +174,7 @@ impl Draft {
                 .collect(),
             font_search: String::new(),
             theme_font: crate::fonts::resolve(theme.font_family.as_deref()),
+            theme_size: theme.font_size,
             font_size: a.font_size.map(|s| s.to_string()).unwrap_or_default(),
             table_font_size: a.table_font_size.map(|s| s.to_string()).unwrap_or_default(),
             memory_placeholder: tr_with(
@@ -226,6 +229,20 @@ impl Draft {
             },
         }
         Outcome::Editing
+    }
+
+    /// The interface and table text sizes typed (or their defaults), for
+    /// the samples; `None` while one isn't a valid size.
+    fn sample_sizes(&self) -> (Option<f32>, Option<f32>) {
+        let interface = parse_font_size(&self.font_size)
+            .ok()
+            .map(|size| size.unwrap_or(self.theme_size));
+        let table = match parse_font_size(&self.table_font_size) {
+            Ok(Some(size)) => Some(size),
+            Ok(None) => interface,
+            Err(_) => None,
+        };
+        (interface, table)
     }
 
     fn apply(&self, config: &Config) -> Result<Config, String> {
@@ -285,6 +302,21 @@ pub fn view<'a>(
         row![label(l), input].spacing(12).align_y(Alignment::Center)
     };
     let note = |s: String| text(s).color(tokens.muted_text);
+    let chosen_font = draft.font_family.font(draft.theme_font);
+    let (interface_size, table_size) = draft.sample_sizes();
+    // Sample text in the chosen font at a size, under its field.
+    let sample = move |size: Option<f32>| -> Element<'a, SettingsMessage> {
+        let shown: Element<'a, SettingsMessage> = match size {
+            Some(size) => text(tr("ST_SETTINGS_FONT_SAMPLE"))
+                .font(chosen_font)
+                .size(size)
+                .into(),
+            None => iced::widget::Space::new().into(),
+        };
+        row![iced::widget::Space::new().width(160), shown]
+            .spacing(12)
+            .into()
+    };
 
     let appearance = column![
         section(tr("ST_SETTINGS_SECTION_APPEARANCE")),
@@ -332,6 +364,7 @@ pub fn view<'a>(
                 .width(220)
                 .into()
         ),
+        sample(interface_size),
         field_row(
             tr("ST_SETTINGS_TABLE_FONT_SIZE"),
             text_input(&tr("ST_SETTINGS_TABLE_SAME"), &draft.table_font_size)
@@ -339,6 +372,7 @@ pub fn view<'a>(
                 .width(220)
                 .into()
         ),
+        sample(table_size),
         note(tr("ST_SETTINGS_ZOOM_NOTE")),
         note(match themes_dir {
             Some(dir) => tr_with("ST_SETTINGS_THEMES_DIR", &[("dir", &dir.display())]),
@@ -556,6 +590,20 @@ mod tests {
         assert_eq!(saved.appearance.font_family, None);
         assert_eq!(saved.appearance.mode, ModePreference::Dark);
         assert_eq!(saved.data.memory_budget_mib, Some(512));
+    }
+
+    #[test]
+    fn samples_follow_the_typed_sizes() {
+        let config = Config::default();
+        let theme = theme();
+        let mut draft = Draft::new(&config, &theme);
+        let default = Some(theme.font_size);
+        assert_eq!(draft.sample_sizes(), (default, default));
+        draft.update(SettingsMessage::TableFontSize("20".into()), &config);
+        assert_eq!(draft.sample_sizes(), (default, Some(20.0)));
+        draft.update(SettingsMessage::FontSize("100".into()), &config);
+        draft.update(SettingsMessage::TableFontSize("".into()), &config);
+        assert_eq!(draft.sample_sizes(), (None, None));
     }
 
     #[test]

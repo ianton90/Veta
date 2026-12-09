@@ -1071,6 +1071,7 @@
   "ST_SETTINGS_DICTIONARY": "Dictionary",
   "ST_SETTINGS_FONT_FAMILY": "Font family",
   "ST_SETTINGS_FONT_MISSING": "{font} (not installed)",
+  "ST_SETTINGS_FONT_SAMPLE": "The quick brown fox 0123456789",
   "ST_SETTINGS_FONT_SEARCH": "Type to search",
   "ST_SETTINGS_FONT_SIZE": "Interface font size",
   "ST_SETTINGS_FONT_SIZE_NOT_NUMBER": "Font size \"{value}\" is not a number.",

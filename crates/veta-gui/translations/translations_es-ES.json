@@ -1071,6 +1071,7 @@
   "ST_SETTINGS_DICTIONARY": "Diccionario",
   "ST_SETTINGS_FONT_FAMILY": "Fuente",
   "ST_SETTINGS_FONT_MISSING": "{font} (no instalada)",
+  "ST_SETTINGS_FONT_SAMPLE": "El veloz murciélago 0123456789",
   "ST_SETTINGS_FONT_SEARCH": "Escribe para buscar",
   "ST_SETTINGS_FONT_SIZE": "Tamaño de fuente de la interfaz",
   "ST_SETTINGS_FONT_SIZE_NOT_NUMBER": "El tamaño de fuente «{value}» no es un número.",
