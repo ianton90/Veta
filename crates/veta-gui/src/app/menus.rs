@@ -23,10 +23,14 @@ pub(crate) enum MenuItem {
     AddRow,
     /// Adds a column at the end (blank area menu).
     AddColumn,
+    /// Adds a formula column at the end (blank area menu).
+    AddFormulaColumn,
     KeepRows,
     DeleteRows,
     InsertColumnLeft,
     InsertColumnRight,
+    InsertFormulaLeft,
+    InsertFormulaRight,
     RenameColumn,
     RemoveColumns,
     KeepColumns,
@@ -132,6 +136,18 @@ impl App {
                     MenuItem::AddColumn => {
                         let at = self.workbook.get(id).map_or(0, Document::num_columns);
                         return self.open_column_dialog(id, ColumnDialog::add(at), None);
+                    }
+                    MenuItem::AddFormulaColumn => {
+                        let at = self.workbook.get(id).map_or(0, Document::num_columns);
+                        return self.open_custom_dialog(id, None, Some(at));
+                    }
+                    MenuItem::InsertFormulaLeft | MenuItem::InsertFormulaRight => {
+                        let at = match (item, self.selected_columns(id)) {
+                            (MenuItem::InsertFormulaLeft, Some(c)) => c.start,
+                            (_, Some(c)) => c.end,
+                            (_, None) => 0,
+                        };
+                        return self.open_custom_dialog(id, None, Some(at));
                     }
                     MenuItem::DeleteRows => self.delete_rows(id),
                     MenuItem::InsertColumnLeft | MenuItem::InsertColumnRight => {

@@ -24,6 +24,12 @@ const BLANK: &[Spec] = &[
         MenuItem::AddRow,
     ),
     (Icon::Plus, "ST_MENU_ADD_COLUMN", "", MenuItem::AddColumn),
+    (
+        Icon::MathSymbols,
+        "ST_MENU_ADD_FORMULA_COLUMN",
+        "",
+        MenuItem::AddFormulaColumn,
+    ),
 ];
 
 const FIELD: &[Spec] = &[
@@ -157,6 +163,18 @@ const COLUMN: &[Spec] = &[
         "ST_MENU_INSERT_COLUMN_RIGHT",
         "",
         MenuItem::InsertColumnRight,
+    ),
+    (
+        Icon::MathSymbols,
+        "ST_MENU_INSERT_FORMULA_LEFT",
+        "",
+        MenuItem::InsertFormulaLeft,
+    ),
+    (
+        Icon::MathSymbols,
+        "ST_MENU_INSERT_FORMULA_RIGHT",
+        "",
+        MenuItem::InsertFormulaRight,
     ),
     (Icon::Rename, "ST_MENU_RENAME", "", MenuItem::RenameColumn),
     (

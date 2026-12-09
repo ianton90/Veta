@@ -70,7 +70,7 @@ impl App {
             }
             Action::CustomColumn => {
                 if let Some(id) = self.active {
-                    return self.open_custom_dialog(id, None, String::new());
+                    return self.open_custom_dialog(id, None, None);
                 }
             }
             Action::DuplicateColumn => {
@@ -176,7 +176,7 @@ impl App {
         &mut self,
         id: DocumentId,
         step: Option<(usize, (String, String, veta_core::Invalid))>,
-        expression: String,
+        at: Option<usize>,
     ) -> Task<Message> {
         let Some(doc) = self.workbook.get(id) else {
             return Task::none();
@@ -191,10 +191,11 @@ impl App {
             }
             None => {
                 let name = self.unique_name(id, &tr("ST_COLUMN_NAME_CUSTOM"));
-                let at = self
-                    .selected_columns(id)
-                    .map_or(schema.fields().len(), |c| c.end);
-                let dialog = CustomDialog::new(schema, name, expression, Default::default());
+                let at = at.unwrap_or_else(|| {
+                    self.selected_columns(id)
+                        .map_or(schema.fields().len(), |c| c.end)
+                });
+                let dialog = CustomDialog::new(schema, name, String::new(), Default::default());
                 (None, dialog.with_at(at))
             }
         };
