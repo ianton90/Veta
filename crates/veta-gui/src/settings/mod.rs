@@ -57,6 +57,12 @@ pub enum SettingsMessage {
     FontSearch(String),
     FontSize(String),
     TableFontSize(String),
+    /// The − and + beside the interface (`false`) or table (`true`) font
+    /// size: a point smaller or larger.
+    StepFontSize {
+        table: bool,
+        by: f32,
+    },
     DateFormat(FormatChoice),
     DateCustom(String),
     TimestampFormat(FormatChoice),
@@ -305,6 +311,18 @@ impl Draft {
             SettingsMessage::FontSearch(search) => self.font_search = search,
             SettingsMessage::FontSize(size) => self.font_size = size,
             SettingsMessage::TableFontSize(size) => self.table_font_size = size,
+            SettingsMessage::StepFontSize { table, by } => {
+                let (interface, table_size) = self.sample_sizes();
+                let (current, field) = match table {
+                    false => (interface, &mut self.font_size),
+                    true => (table_size, &mut self.table_font_size),
+                };
+                // From what is typed, or the default while it is empty or
+                // not a size.
+                let from = current.unwrap_or(self.theme_size);
+                let size = (from.round() + by).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
+                *field = size.to_string();
+            }
             SettingsMessage::DateFormat(choice) => self.date_format = choice,
             SettingsMessage::DateCustom(text) => self.date_custom = text,
             SettingsMessage::TimestampFormat(choice) => self.timestamp_format = choice,
@@ -336,15 +354,14 @@ impl Draft {
     }
 
     /// The interface and table text sizes typed (or their defaults), for
-    /// the samples; `None` while one isn't a valid size.
-    fn sample_sizes(&self) -> (Option<f32>, Option<f32>) {
-        let interface = parse_font_size(&self.font_size)
-            .ok()
-            .map(|size| size.unwrap_or(self.theme_size));
+    /// the samples; why not while one isn't a valid size.
+    fn sample_sizes(&self) -> (Result<f32, String>, Result<f32, String>) {
+        let interface =
+            parse_font_size(&self.font_size).map(|size| size.unwrap_or(self.theme_size));
         let table = match parse_font_size(&self.table_font_size) {
-            Ok(Some(size)) => Some(size),
-            Ok(None) => interface,
-            Err(_) => None,
+            Ok(Some(size)) => Ok(size),
+            Ok(None) => Ok(interface.clone().unwrap_or(self.theme_size)),
+            Err(e) => Err(e),
         };
         (interface, table)
     }
@@ -412,14 +429,15 @@ pub fn view<'a>(
     let note = |s: String| text(s).color(tokens.muted_text);
     let chosen_font = draft.font_family.font(draft.theme_font);
     let (interface_size, table_size) = draft.sample_sizes();
-    // Sample text in the chosen font at a size, under its field.
-    let sample = move |size: Option<f32>| -> Element<'a, SettingsMessage> {
+    // Sample text in the chosen font at a size, under its field, or why
+    // what is typed isn't a size.
+    let sample = move |size: Result<f32, String>| -> Element<'a, SettingsMessage> {
         let shown: Element<'a, SettingsMessage> = match size {
-            Some(size) => text(tr("ST_SETTINGS_FONT_SAMPLE"))
+            Ok(size) => text(tr("ST_SETTINGS_FONT_SAMPLE"))
                 .font(chosen_font)
                 .size(size)
                 .into(),
-            None => iced::widget::Space::new().into(),
+            Err(why) => text(why).color(tokens.danger).into(),
         };
         row![iced::widget::Space::new().width(160), shown]
             .spacing(12)
@@ -467,18 +485,20 @@ pub fn view<'a>(
         field_row(tr("ST_SETTINGS_FONT_FAMILY"), font_list(draft, tokens)),
         field_row(
             tr("ST_SETTINGS_FONT_SIZE"),
-            text_input(&tr("ST_SETTINGS_THEME_DEFAULT"), &draft.font_size)
-                .on_input(SettingsMessage::FontSize)
-                .width(220)
-                .into()
+            size_field(
+                text_input(&tr("ST_SETTINGS_THEME_DEFAULT"), &draft.font_size)
+                    .on_input(SettingsMessage::FontSize),
+                false
+            )
         ),
         sample(interface_size),
         field_row(
             tr("ST_SETTINGS_TABLE_FONT_SIZE"),
-            text_input(&tr("ST_SETTINGS_TABLE_SAME"), &draft.table_font_size)
-                .on_input(SettingsMessage::TableFontSize)
-                .width(220)
-                .into()
+            size_field(
+                text_input(&tr("ST_SETTINGS_TABLE_SAME"), &draft.table_font_size)
+                    .on_input(SettingsMessage::TableFontSize),
+                true
+            )
         ),
         sample(table_size),
         note(tr("ST_SETTINGS_ZOOM_NOTE")),
@@ -619,15 +639,40 @@ pub fn about<'a, Message: Clone + 'a>(close: Message, tokens: Tokens) -> Element
     card(body.into(), tokens, 380.0)
 }
 
-/// A font size typed in Settings: empty for the default, else 6 to 48.
+/// Font sizes Settings takes.
+const MIN_FONT_SIZE: f32 = 6.0;
+const MAX_FONT_SIZE: f32 = 48.0;
+
+/// A font size field with − and + beside it, together as wide as the
+/// other fields.
+fn size_field<'a>(
+    input: iced::widget::TextInput<'a, SettingsMessage>,
+    table: bool,
+) -> Element<'a, SettingsMessage> {
+    let step = |label: &'static str, by: f32| {
+        button(text(label).center().width(Length::Fill))
+            .width(32)
+            .style(button::secondary)
+            .on_press(SettingsMessage::StepFontSize { table, by })
+    };
+    row![step("−", -1.0), input.width(Length::Fill), step("+", 1.0)]
+        .spacing(4)
+        .width(220)
+        .align_y(Alignment::Center)
+        .into()
+}
+
+/// A font size typed in Settings: empty for the default, else 6 to 48
+/// (with a point or a comma before decimals).
 fn parse_font_size(text: &str) -> Result<Option<f32>, String> {
     match text.trim() {
         "" => Ok(None),
         s => {
             let size: f32 = s
+                .replace(',', ".")
                 .parse()
                 .map_err(|_| tr_with("ST_SETTINGS_FONT_SIZE_NOT_NUMBER", &[("value", &s)]))?;
-            if !(6.0..=48.0).contains(&size) {
+            if !(MIN_FONT_SIZE..=MAX_FONT_SIZE).contains(&size) {
                 return Err(tr("ST_SETTINGS_FONT_SIZE_RANGE"));
             }
             Ok(Some(size))
@@ -766,13 +811,35 @@ mod tests {
         let config = Config::default();
         let theme = theme();
         let mut draft = Draft::new(&config, &theme);
-        let default = Some(theme.font_size);
-        assert_eq!(draft.sample_sizes(), (default, default));
-        draft.update(SettingsMessage::TableFontSize("20".into()), &config);
-        assert_eq!(draft.sample_sizes(), (default, Some(20.0)));
+        let default = Ok(theme.font_size);
+        assert_eq!(draft.sample_sizes(), (default.clone(), default.clone()));
+        draft.update(SettingsMessage::TableFontSize("20,5".into()), &config);
+        assert_eq!(draft.sample_sizes(), (default.clone(), Ok(20.5)));
         draft.update(SettingsMessage::FontSize("100".into()), &config);
         draft.update(SettingsMessage::TableFontSize("".into()), &config);
-        assert_eq!(draft.sample_sizes(), (None, None));
+        let (interface, table) = draft.sample_sizes();
+        assert!(interface.is_err());
+        // Same as the interface, which isn't a size: the theme's.
+        assert_eq!(table, default);
+    }
+
+    #[test]
+    fn font_sizes_step_from_what_is_typed() {
+        let config = Config::default();
+        let theme = theme();
+        let mut draft = Draft::new(&config, &theme);
+        let step = |table, by| SettingsMessage::StepFontSize { table, by };
+        // Empty: from the theme's size.
+        draft.update(step(false, 1.0), &config);
+        assert_eq!(draft.font_size, (theme.font_size.round() + 1.0).to_string());
+        // The table follows the interface until it has its own.
+        draft.update(SettingsMessage::FontSize("12".into()), &config);
+        draft.update(step(true, -1.0), &config);
+        assert_eq!(draft.table_font_size, "11");
+        // Within 6 to 48.
+        draft.update(SettingsMessage::FontSize("48".into()), &config);
+        draft.update(step(false, 1.0), &config);
+        assert_eq!(draft.font_size, "48");
     }
 
     #[test]
