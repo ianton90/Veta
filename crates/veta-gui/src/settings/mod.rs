@@ -7,8 +7,8 @@ use crate::fonts::{checkbox, pick_list, text, text_input};
 use std::path::Path;
 
 use crate::i18n::{Translations, tr, tr_with};
-use iced::widget::{button, column, combo_box, row};
-use iced::{Alignment, Element, Length};
+use iced::widget::{button, column, container, row, scrollable};
+use iced::{Alignment, Element, Font, Length};
 use veta_core::{Compression, FormatVersion, StatisticsLevel, WriterSettings};
 
 use crate::dialogs::{Level, card, level_picker};
@@ -24,7 +24,11 @@ pub struct Draft {
     dark_theme: String,
     font_family: FontChoice,
     /// The font list: the theme's, a missing saved font, the installed ones.
-    fonts: combo_box::State<FontChoice>,
+    fonts: Vec<FontChoice>,
+    /// Text typed to narrow the font list.
+    font_search: String,
+    /// The font the theme gives (shown for [`FontChoice::Theme`]).
+    theme_font: Font,
     font_size: String,
     table_font_size: String,
     memory_mib: String,
@@ -43,6 +47,7 @@ pub enum SettingsMessage {
     LightTheme(String),
     DarkTheme(String),
     FontFamily(FontChoice),
+    FontSearch(String),
     FontSize(String),
     TableFontSize(String),
     Memory(String),
@@ -73,6 +78,15 @@ impl FontChoice {
             Some(f) => {
                 crate::fonts::find(f).map_or_else(|| Self::Missing(f.to_owned()), Self::Installed)
             }
+        }
+    }
+
+    /// The font to draw this entry's name in: the font itself.
+    fn font(&self, theme_font: Font) -> Font {
+        match self {
+            Self::Theme => theme_font,
+            Self::Installed(name) => Font::with_name(name),
+            Self::Missing(_) => crate::fonts::font(),
         }
     }
 
@@ -135,7 +149,9 @@ pub enum Outcome {
 }
 
 impl Draft {
-    pub fn new(config: &Config) -> Self {
+    /// The settings of `config`; `theme` is the theme in use, for what
+    /// "theme default" means.
+    pub fn new(config: &Config, theme: &VetaTheme) -> Self {
         let a = &config.appearance;
         Self {
             language: Language::of(config.language()),
@@ -143,19 +159,19 @@ impl Draft {
             light_theme: a.light_theme.clone(),
             dark_theme: a.dark_theme.clone(),
             font_family: FontChoice::of(a.font_family.as_deref()),
-            fonts: combo_box::State::new(
-                std::iter::once(FontChoice::Theme)
-                    .chain(match FontChoice::of(a.font_family.as_deref()) {
-                        missing @ FontChoice::Missing(_) => Some(missing),
-                        _ => None,
-                    })
-                    .chain(
-                        crate::fonts::families()
-                            .iter()
-                            .map(|f| FontChoice::Installed(f)),
-                    )
-                    .collect(),
-            ),
+            fonts: std::iter::once(FontChoice::Theme)
+                .chain(match FontChoice::of(a.font_family.as_deref()) {
+                    missing @ FontChoice::Missing(_) => Some(missing),
+                    _ => None,
+                })
+                .chain(
+                    crate::fonts::families()
+                        .iter()
+                        .map(|f| FontChoice::Installed(f)),
+                )
+                .collect(),
+            font_search: String::new(),
+            theme_font: crate::fonts::resolve(theme.font_family.as_deref()),
             font_size: a.font_size.map(|s| s.to_string()).unwrap_or_default(),
             table_font_size: a.table_font_size.map(|s| s.to_string()).unwrap_or_default(),
             memory_placeholder: tr_with(
@@ -183,6 +199,7 @@ impl Draft {
             SettingsMessage::LightTheme(name) => self.light_theme = name,
             SettingsMessage::DarkTheme(name) => self.dark_theme = name,
             SettingsMessage::FontFamily(family) => self.font_family = family,
+            SettingsMessage::FontSearch(search) => self.font_search = search,
             SettingsMessage::FontSize(size) => self.font_size = size,
             SettingsMessage::TableFontSize(size) => self.table_font_size = size,
             SettingsMessage::Memory(mib) => self.memory_mib = mib,
@@ -307,19 +324,7 @@ pub fn view<'a>(
             .width(220)
             .into()
         ),
-        field_row(
-            tr("ST_SETTINGS_FONT_FAMILY"),
-            combo_box(
-                &draft.fonts,
-                &tr("ST_SETTINGS_FONT_SEARCH"),
-                Some(&draft.font_family),
-                SettingsMessage::FontFamily
-            )
-            .font(crate::fonts::font())
-            .size(crate::fonts::size())
-            .width(220)
-            .into()
-        ),
+        field_row(tr("ST_SETTINGS_FONT_FAMILY"), font_list(draft, tokens)),
         field_row(
             tr("ST_SETTINGS_FONT_SIZE"),
             text_input(&tr("ST_SETTINGS_THEME_DEFAULT"), &draft.font_size)
@@ -471,6 +476,49 @@ fn parse_font_size(text: &str) -> Result<Option<f32>, String> {
     }
 }
 
+/// The font families matching the search, each drawn in its own font.
+fn font_list(draft: &Draft, tokens: Tokens) -> Element<'_, SettingsMessage> {
+    let search = draft.font_search.trim().to_lowercase();
+    let mut list = column![].spacing(1);
+    for choice in draft
+        .fonts
+        .iter()
+        .filter(|c| search.is_empty() || c.to_string().to_lowercase().contains(&search))
+    {
+        let chosen = *choice == draft.font_family;
+        list = list.push(
+            button(text(choice.to_string()).font(choice.font(draft.theme_font)))
+                .width(Length::Fill)
+                .padding([3, 8])
+                .style(move |_theme: &iced::Theme, status| {
+                    if chosen {
+                        button::primary(_theme, status)
+                    } else {
+                        crate::panes::subtle_button(tokens, status)
+                    }
+                })
+                .on_press(SettingsMessage::FontFamily(choice.clone())),
+        );
+    }
+    column![
+        text_input(&tr("ST_SETTINGS_FONT_SEARCH"), &draft.font_search)
+            .on_input(SettingsMessage::FontSearch),
+        container(scrollable(list).height(Length::Fixed(170.0)))
+            .padding(2)
+            .style(move |_theme: &iced::Theme| container::Style {
+                border: iced::Border {
+                    color: tokens.border,
+                    width: 1.0,
+                    radius: 4.0.into(),
+                },
+                ..Default::default()
+            }),
+    ]
+    .spacing(4)
+    .width(220)
+    .into()
+}
+
 fn section<'a, Message: 'a>(title: String) -> Element<'a, Message> {
     text(title).size(15).font(crate::fonts::bold()).into()
 }
@@ -479,10 +527,14 @@ fn section<'a, Message: 'a>(title: String) -> Element<'a, Message> {
 mod tests {
     use super::*;
 
+    fn theme() -> VetaTheme {
+        crate::settings::theme::load_all(None).0.remove(0)
+    }
+
     #[test]
     fn save_validates_and_applies() {
         let config = Config::default();
-        let mut draft = Draft::new(&config);
+        let mut draft = Draft::new(&config, &theme());
         assert_eq!(
             draft.update(SettingsMessage::FontSize("big".into()), &config),
             Outcome::Editing
@@ -510,10 +562,10 @@ mod tests {
     fn missing_font_is_kept() {
         let mut config = Config::default();
         config.appearance.font_family = Some("No Such Font 123".into());
-        let mut draft = Draft::new(&config);
+        let mut draft = Draft::new(&config, &theme());
         let missing = FontChoice::Missing("No Such Font 123".into());
         assert_eq!(draft.font_family, missing);
-        assert_eq!(draft.fonts.options()[..2], [FontChoice::Theme, missing]);
+        assert_eq!(draft.fonts[..2], [FontChoice::Theme, missing]);
         let Outcome::Saved(saved) = draft.update(SettingsMessage::Save, &config) else {
             panic!("expected save");
         };
@@ -533,7 +585,7 @@ mod tests {
     #[test]
     fn language_is_saved_by_locale() {
         let config = Config::default();
-        let mut draft = Draft::new(&config);
+        let mut draft = Draft::new(&config, &theme());
         let spanish = Language::of("es-ES");
         assert_eq!(spanish.to_string(), "Español (España)");
         draft.update(SettingsMessage::Language(spanish), &config);
@@ -547,7 +599,7 @@ mod tests {
     #[test]
     fn memory_budget_has_minimum() {
         let config = Config::default();
-        let mut draft = Draft::new(&config);
+        let mut draft = Draft::new(&config, &theme());
         draft.update(SettingsMessage::Memory("4".into()), &config);
         assert_eq!(
             draft.update(SettingsMessage::Save, &config),
@@ -559,7 +611,7 @@ mod tests {
     #[test]
     fn cancel() {
         let config = Config::default();
-        let mut draft = Draft::new(&config);
+        let mut draft = Draft::new(&config, &theme());
         assert_eq!(
             draft.update(SettingsMessage::Cancel, &config),
             Outcome::Cancelled
@@ -569,7 +621,7 @@ mod tests {
     #[test]
     fn writer_defaults_for_new_files() {
         let config = Config::default();
-        let mut draft = Draft::new(&config);
+        let mut draft = Draft::new(&config, &theme());
         draft.update(
             SettingsMessage::Compression(Compression::Zstd(None)),
             &config,

@@ -298,7 +298,7 @@ fn surface(t: Tokens) -> container::Style {
         .color(t.text)
 }
 
-fn subtle_button(t: Tokens, status: button::Status) -> button::Style {
+pub(crate) fn subtle_button(t: Tokens, status: button::Status) -> button::Style {
     let alpha = match status {
         button::Status::Pressed => 0.2,
         button::Status::Hovered => 0.1,

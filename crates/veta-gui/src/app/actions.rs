@@ -61,7 +61,10 @@ impl App {
             Action::ZoomOut => self.zoom_by(-1),
             Action::ZoomReset => self.set_zoom(100),
             Action::Settings => {
-                self.dialog = Some(Dialog::Settings(Box::new(Draft::new(&self.config))))
+                self.dialog = Some(Dialog::Settings(Box::new(Draft::new(
+                    &self.config,
+                    self.current_theme(),
+                ))))
             }
             Action::About => self.dialog = Some(Dialog::About),
             _ => unreachable!("handled by its area"),

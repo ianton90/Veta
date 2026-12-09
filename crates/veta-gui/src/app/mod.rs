@@ -274,7 +274,7 @@ impl App {
         }
     }
 
-    fn current_theme(&self) -> &VetaTheme {
+    pub(crate) fn current_theme(&self) -> &VetaTheme {
         pick_theme(&self.themes, &self.config, self.system_mode)
     }
 
