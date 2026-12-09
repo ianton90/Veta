@@ -23,6 +23,9 @@ InstallDir "$LOCALAPPDATA\Programs\Veta"
 InstallDirRegKey HKCU "Software\Veta" "InstallDir"
 RequestExecutionLevel user
 SetCompressor /SOLID lzma
+; A file that can't be replaced stops the install (Retry or Abort), never
+; skipped: Ignore would leave the old Veta in place.
+AllowSkipFiles off
 ManifestDPIAware true
 
 VIProductVersion "${VERSION}.${BUILD}"
@@ -41,19 +44,59 @@ VIAddVersionKey "LegalCopyright" "Apache-2.0"
 
 !insertmacro MUI_PAGE_LICENSE "${SRC}\LICENSE"
 !insertmacro MUI_PAGE_COMPONENTS
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE CheckClosed
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
+!define MUI_PAGE_CUSTOMFUNCTION_LEAVE un.CheckClosed
 !insertmacro MUI_UNPAGE_CONFIRM
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "English"
+
+; Veta or veta-cli running from $INSTDIR: Windows won't let their files be
+; replaced or deleted. Asked before anything changes, until they are closed
+; or the user cancels (silent installs stop).
+!macro CHECK_CLOSED UN
+; $3 is "1" when the file $2 exists and is in use (can't be opened for
+; writing).
+Function ${UN}InUse
+  StrCpy $3 ""
+  IfFileExists "$2" 0 free
+  ClearErrors
+  FileOpen $0 "$2" a
+  IfErrors used
+  FileClose $0
+  Goto free
+  used:
+  StrCpy $3 "1"
+  free:
+FunctionEnd
+
+Function ${UN}CheckClosed
+  retry:
+  StrCpy $1 "Veta"
+  StrCpy $2 "$INSTDIR\veta.exe"
+  Call ${UN}InUse
+  StrCmp $3 "1" ask
+  StrCpy $1 "veta-cli"
+  StrCpy $2 "$INSTDIR\veta-cli.exe"
+  Call ${UN}InUse
+  StrCmp $3 "1" ask done
+  ask:
+  MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$1 is open. Close it (save your work first), then press Retry." /SD IDCANCEL IDRETRY retry
+  Abort
+  done:
+FunctionEnd
+!macroend
+!insertmacro CHECK_CLOSED ""
+!insertmacro CHECK_CLOSED "un."
 
 Section "Veta (required)" SecApp
   SectionIn RO
   SetShellVarContext current
   SetOutPath "$INSTDIR"
-  ; If Veta is running, Windows refuses to replace veta.exe: NSIS then
-  ; asks to close it and retry.
+  ; Veta was closed on the directory page (CheckClosed); if it was opened
+  ; again since, NSIS asks to close it and retry (no skipping).
   File "${SRC}\veta.exe"
   File "${SRC}\veta-cli.exe"
   File "${SRC}\README.md"
