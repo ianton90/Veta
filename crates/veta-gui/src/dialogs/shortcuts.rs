@@ -20,7 +20,6 @@ const SECTIONS: &[Section] = &[
         "ST_KEYS_SECTION_GENERAL",
         &[
             (Keys::Of(Action::Shortcuts), "ST_KEYS_SHORTCUTS"),
-            (Keys::Of(Action::Settings), "ST_KEYS_SETTINGS"),
             (Keys::Text("Esc"), "ST_KEYS_ESCAPE"),
             (Keys::Text("Tab · Shift+Tab"), "ST_KEYS_TAB"),
         ],

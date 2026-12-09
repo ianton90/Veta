@@ -92,7 +92,6 @@ pub const SHORTCUTS: &[(Action, &str, bool, &str)] = &[
     (Action::Copy, "c", false, "Ctrl+C"),
     (Action::Cut, "x", false, "Ctrl+X"),
     (Action::Paste, "v", false, "Ctrl+V"),
-    (Action::Settings, ",", false, "Ctrl+,"),
     (Action::ZoomReset, "0", false, "Ctrl+0"),
 ];
 
@@ -418,7 +417,7 @@ mod tests {
         assert_eq!(Action::for_key("q", false), None);
         // The label is an action's first shortcut.
         assert_eq!(Action::Redo.shortcut(), Some("Ctrl+Y"));
-        assert_eq!(Action::Settings.shortcut(), Some("Ctrl+,"));
+        assert_eq!(Action::Settings.shortcut(), None);
         for (action, key, shift, _) in SHORTCUTS {
             assert!(
                 SHORTCUTS
