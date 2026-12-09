@@ -2,6 +2,39 @@
 
 use std::path::{Path, PathBuf};
 
+/// `path` as people write it. On Windows, `canonicalize` gives verbatim
+/// paths (`\\?\C:\data`, `\\?\UNC\server\share`); this drops the prefix
+/// when the path means the same without it. Other systems keep `path`.
+pub fn plain_path(path: PathBuf) -> PathBuf {
+    if cfg!(windows)
+        && let Some(plain) = path.to_str().and_then(strip_verbatim)
+    {
+        return PathBuf::from(plain);
+    }
+    path
+}
+
+/// The Windows path without its `\\?\` prefix, if it has one and the rest
+/// is a drive or network path short enough for programs that don't take
+/// verbatim paths (fewer than 260 characters).
+fn strip_verbatim(path: &str) -> Option<String> {
+    let plain = if let Some(rest) = path.strip_prefix(r"\\?\UNC\") {
+        format!(r"\\{rest}")
+    } else {
+        let rest = path.strip_prefix(r"\\?\")?;
+        let drive = rest.as_bytes();
+        let is_drive = drive.len() >= 3
+            && drive[0].is_ascii_alphabetic()
+            && drive[1] == b':'
+            && drive[2] == b'\\';
+        if !is_drive {
+            return None;
+        }
+        rest.to_string()
+    };
+    (plain.chars().count() < 260).then_some(plain)
+}
+
 /// Kinds of files Veta reads or writes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FileKind {
@@ -137,5 +170,22 @@ mod tests {
             FileKind::JsonLines.ensure_extension("out".into()),
             PathBuf::from("out.ndjson")
         );
+    }
+
+    #[test]
+    fn verbatim_windows_paths_lose_their_prefix() {
+        assert_eq!(
+            strip_verbatim(r"\\?\C:\data\a.parquet").as_deref(),
+            Some(r"C:\data\a.parquet")
+        );
+        assert_eq!(
+            strip_verbatim(r"\\?\UNC\server\share\a.parquet").as_deref(),
+            Some(r"\\server\share\a.parquet")
+        );
+        // Not verbatim, a device path, or too long without the prefix.
+        assert_eq!(strip_verbatim(r"C:\data"), None);
+        assert_eq!(strip_verbatim(r"\\?\Volume{1234}\data"), None);
+        let long = format!(r"\\?\C:\{}", "a".repeat(300));
+        assert_eq!(strip_verbatim(&long), None);
     }
 }

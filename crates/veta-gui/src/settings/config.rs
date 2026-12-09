@@ -167,7 +167,6 @@ impl Config {
         veta_core::memory::set_budget(self.memory_budget());
     }
 
-    /// Moves `path` to the front of the recent files list.
     /// The language to show: the chosen one if Veta has it, else the
     /// closest to the system's.
     pub fn language(&self) -> &'static str {
@@ -176,8 +175,10 @@ impl Config {
         crate::i18n::closest_language(&locale.unwrap_or_default())
     }
 
+    /// Moves `path` to the front of the recent files list.
     pub fn add_recent(&mut self, path: &Path) {
         let path = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+        let path = crate::platform::files::plain_path(path);
         self.recent_files.retain(|p| p != &path);
         self.recent_files.insert(0, path);
         self.recent_files.truncate(MAX_RECENT);
