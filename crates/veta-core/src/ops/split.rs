@@ -15,6 +15,7 @@ impl ColumnOp for Split {
         Ok(Op::Split {
             column: self.column.clone(),
             by: self.by.clone(),
+            keep: self.keep,
         })
     }
 

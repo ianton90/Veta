@@ -111,6 +111,9 @@ pub enum Op {
     Split {
         column: String,
         by: SplitBy,
+        /// Only this part (from 1).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        keep: Option<usize>,
     },
     MergeColumns {
         columns: Vec<String>,
@@ -303,7 +306,16 @@ impl Op {
                 },
             ),
             Op::FormatText { columns, op } => df.format_text(columns.clone(), *op),
-            Op::Split { column, by } => df.split(column, by.clone()),
+            Op::Split {
+                column,
+                by,
+                keep: None,
+            } => df.split(column, by.clone()),
+            Op::Split {
+                column,
+                by,
+                keep: Some(part),
+            } => df.split_part(column, by.clone(), *part),
             Op::MergeColumns {
                 columns,
                 separator,

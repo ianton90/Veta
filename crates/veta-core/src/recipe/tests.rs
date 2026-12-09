@@ -127,13 +127,15 @@ fn column_steps_round_trip() {
         .unwrap()
         .unnest("point")
         .unwrap()
+        .split_part("amount", SplitBy::Positions(vec![1]), 2)
+        .unwrap()
         .drop_columns(["note"])
         .unwrap();
     let mut mask = vec![true; df.num_columns()];
     mask[0] = false;
     let df = df.keep_columns(Columns::Mask(mask)).unwrap();
     let recipe = round_trip(df);
-    assert_eq!(recipe.steps.len(), 19);
+    assert_eq!(recipe.steps.len(), 20);
 }
 
 #[test]

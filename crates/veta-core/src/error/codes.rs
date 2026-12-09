@@ -170,6 +170,7 @@ error_codes! {
     SortUnsortable => "one of the sort columns can't be sorted",
     SplitBadPositions => "positions must be increasing and above 0",
     SplitNoDelimiter => "enter a delimiter",
+    SplitKeepRange => "the column to keep must be between 1 and {parts}",
     SplitNoPositions => "enter at least one position",
     SplitTooFew => "split into at least 2 columns",
     SplitTooMany => "split into at most {max} columns",

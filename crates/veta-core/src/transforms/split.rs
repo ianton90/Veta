@@ -14,11 +14,13 @@ use crate::error::Result;
 pub const MAX_SPLIT_PARTS: usize = 1000;
 
 /// Splits a column's text into `parts` new text columns named
-/// `<column>.1`, `<column>.2`, …, which replace it.
+/// `<column>.1`, `<column>.2`, …, which replace it; with `keep`, only that
+/// one of them (from 1).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Split {
     pub column: String,
     pub by: SplitBy,
+    pub keep: Option<usize>,
 }
 
 /// In a recipe: `{"delimiter": {"delimiter": ",", "parts": 2}}` or
@@ -42,9 +44,18 @@ impl Split {
         }
     }
 
+    /// The parts made: all, or the one kept (from 0).
+    fn made(&self) -> std::ops::Range<usize> {
+        match self.keep {
+            Some(part) => part - 1..part,
+            None => 0..self.parts(),
+        }
+    }
+
+    /// The names of the columns made.
     pub fn part_names(&self) -> Vec<String> {
-        (1..=self.parts())
-            .map(|i| format!("{}.{i}", self.column))
+        self.made()
+            .map(|i| format!("{}.{}", self.column, i + 1))
             .collect()
     }
 
@@ -71,6 +82,11 @@ impl Split {
                 }
             }
         }
+        if let Some(part) = self.keep
+            && !(1..=self.parts()).contains(&part)
+        {
+            return Err(invalid!(SplitKeepRange, parts = self.parts()));
+        }
         let names = self.part_names();
         let mut fields: Vec<Field> = schema.fields().iter().map(|f| f.as_ref().clone()).collect();
         for name in &names {
@@ -94,7 +110,8 @@ impl Split {
         let strings = cast(batch.column(index), &DataType::Utf8)?;
         let strings = as_strings(&strings)?;
         let parts = self.parts();
-        let mut builders: Vec<StringBuilder> = (0..parts).map(|_| StringBuilder::new()).collect();
+        let made = self.made();
+        let mut builders: Vec<StringBuilder> = made.clone().map(|_| StringBuilder::new()).collect();
         let mut pieces: Vec<&str> = Vec::with_capacity(parts);
         for value in strings.iter() {
             pieces.clear();
@@ -114,7 +131,7 @@ impl Split {
                     }
                 }
             }
-            for (i, builder) in builders.iter_mut().enumerate() {
+            for (i, builder) in made.clone().zip(builders.iter_mut()) {
                 builder.append_option(pieces.get(i).copied());
             }
         }
@@ -293,6 +310,7 @@ mod tests {
                 delimiter: ",".into(),
                 parts: 3,
             },
+            keep: None,
         };
         let out = run(&split);
         assert_eq!(out.num_columns(), 4);
@@ -304,6 +322,7 @@ mod tests {
         let split = Split {
             column: "full".into(),
             by: SplitBy::Positions(vec![1, 3]),
+            keep: None,
         };
         let out = run(&split);
         assert_eq!(strings(&out, "full.1")[1].as_deref(), Some("ñ"));
@@ -314,9 +333,36 @@ mod tests {
         let bad = Split {
             column: "full".into(),
             by: SplitBy::Positions(vec![3, 2]),
+            keep: None,
         };
         assert!(bad.output_fields(&batch().schema()).is_err());
         assert_eq!(count_parts(batch().column(1), ","), 4);
+    }
+
+    #[test]
+    fn keeps_one_part() {
+        let mut split = Split {
+            column: "full".into(),
+            by: SplitBy::Delimiter {
+                delimiter: ",".into(),
+                parts: 3,
+            },
+            keep: Some(2),
+        };
+        let out = run(&split);
+        assert_eq!(out.num_columns(), 2);
+        assert_eq!(out.schema().field(1).name(), "full.2");
+        assert_eq!(strings(&out, "full.2"), [Some("b".to_owned()), None, None]);
+        split.keep = Some(3);
+        assert_eq!(strings(&run(&split), "full.3")[0].as_deref(), Some("c,d"));
+        for past in [0, 4] {
+            split.keep = Some(past);
+            let error = split.output_fields(&batch().schema()).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "The column to keep must be between 1 and 3"
+            );
+        }
     }
 
     #[test]

@@ -19,6 +19,22 @@ impl std::fmt::Display for SplitMode {
     }
 }
 
+/// Which of the columns made to keep, for the pick list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SplitKeep {
+    All,
+    One,
+}
+
+impl std::fmt::Display for SplitKeep {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&tr(match self {
+            Self::All => "ST_DLG_SPLIT_KEEP_ALL",
+            Self::One => "ST_DLG_SPLIT_KEEP_ONE",
+        }))
+    }
+}
+
 /// Split a column into several.
 #[derive(Debug, Clone)]
 pub struct SplitDialog {
@@ -28,12 +44,17 @@ pub struct SplitDialog {
     delimiter: String,
     parts: String,
     positions: String,
+    keep: SplitKeep,
+    /// The column to keep (from 1) when `keep` is [`SplitKeep::One`].
+    part: String,
     error: Option<String>,
 }
 
 #[derive(Debug, Clone)]
 pub enum SplitMessage {
     Mode(SplitMode),
+    Keep(SplitKeep),
+    Part(String),
     Delimiter(String),
     Parts(String),
     Positions(String),
@@ -51,8 +72,14 @@ impl SplitDialog {
             delimiter: ",".into(),
             parts: String::new(),
             positions: String::new(),
+            keep: SplitKeep::All,
+            part: "1".into(),
             error: None,
         };
+        if let Some(part) = split.and_then(|s| s.keep) {
+            dialog.keep = SplitKeep::One;
+            dialog.part = part.to_string();
+        }
         match split.map(|s| &s.by) {
             Some(SplitBy::Delimiter { delimiter, parts }) => {
                 dialog.delimiter = delimiter.clone();
@@ -89,6 +116,8 @@ impl SplitDialog {
             }
             SplitMessage::Parts(p) => self.parts = p,
             SplitMessage::Positions(p) => self.positions = p,
+            SplitMessage::Keep(keep) => self.keep = keep,
+            SplitMessage::Part(p) => self.part = p,
             SplitMessage::Cancel => {}
             SplitMessage::Apply => {
                 let by = match self.mode {
@@ -118,9 +147,20 @@ impl SplitDialog {
                         }
                     }
                 };
+                let keep = match self.keep {
+                    SplitKeep::All => None,
+                    SplitKeep::One => match self.part.trim().parse::<usize>() {
+                        Ok(part) => Some(part),
+                        Err(_) => {
+                            self.error = Some(tr("ST_DLG_SPLIT_KEEP_INVALID"));
+                            return None;
+                        }
+                    },
+                };
                 return Some(Split {
                     column: self.column.clone(),
                     by,
+                    keep,
                 });
             }
         }
@@ -179,6 +219,25 @@ impl SplitDialog {
                 body = body.push(text(tr("ST_DLG_SPLIT_POSITIONS_NOTE")).color(tokens.muted_text));
             }
         }
+        let mut keep = row![
+            pick_list(
+                [SplitKeep::All, SplitKeep::One],
+                Some(self.keep),
+                SplitMessage::Keep
+            )
+            .width(Length::Fill)
+        ]
+        .spacing(8)
+        .align_y(Alignment::Center);
+        if self.keep == SplitKeep::One {
+            keep = keep.push(
+                text_input("1", &self.part)
+                    .on_input(SplitMessage::Part)
+                    .on_submit(SplitMessage::Apply)
+                    .width(80),
+            );
+        }
+        body = body.push(labelled("ST_DLG_SPLIT_KEEP", keep.into()));
         if let Some(error) = &self.error {
             body = body.push(text(error).style(iced::widget::text::danger));
         }
@@ -200,6 +259,7 @@ impl StepDialog for SplitDialog {
             vec![Op::Split {
                 column: s.column,
                 by: s.by,
+                keep: s.keep,
             }]
         })
     }

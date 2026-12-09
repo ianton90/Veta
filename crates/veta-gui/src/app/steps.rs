@@ -73,8 +73,8 @@ fn step_editor(step: &Op) -> Option<StepEditor> {
         Op::FormatText { columns, op } => {
             Box::new(move |app, id, i| app.open_format_dialog(id, Some((i, columns, op))))
         }
-        Op::Split { column, by } => {
-            let split = Split { column, by };
+        Op::Split { column, by, keep } => {
+            let split = Split { column, by, keep };
             Box::new(move |app, id, i| app.open_split_dialog(id, Some((i, split))))
         }
         Op::MergeColumns {

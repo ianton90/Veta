@@ -245,23 +245,29 @@ pub fn step_name(step: &Op) -> String {
                 ],
             ),
         },
-        Op::Split { column, by } => match by {
-            SplitBy::Delimiter { delimiter, parts } => tr_with(
-                "ST_STEP_SPLIT_DELIMITER",
-                &[
-                    ("column", column),
-                    ("delimiter", &format!("{delimiter:?}")),
-                    ("n", parts),
-                ],
-            ),
-            SplitBy::Positions(positions) => {
-                let list: Vec<String> = positions.iter().map(ToString::to_string).collect();
-                tr_with(
-                    "ST_STEP_SPLIT_POSITIONS",
-                    &[("column", column), ("positions", &list.join(", "))],
-                )
+        Op::Split { column, by, keep } => {
+            let split = match by {
+                SplitBy::Delimiter { delimiter, parts } => tr_with(
+                    "ST_STEP_SPLIT_DELIMITER",
+                    &[
+                        ("column", column),
+                        ("delimiter", &format!("{delimiter:?}")),
+                        ("n", parts),
+                    ],
+                ),
+                SplitBy::Positions(positions) => {
+                    let list: Vec<String> = positions.iter().map(ToString::to_string).collect();
+                    tr_with(
+                        "ST_STEP_SPLIT_POSITIONS",
+                        &[("column", column), ("positions", &list.join(", "))],
+                    )
+                }
+            };
+            match keep {
+                Some(part) => tr_with("ST_STEP_SPLIT_KEEP", &[("split", &split), ("part", part)]),
+                None => split,
             }
-        },
+        }
         Op::MergeColumns { columns, name, .. } => tr_with(
             "ST_STEP_MERGE",
             &[("columns", &columns.join(", ")), ("name", name)],
