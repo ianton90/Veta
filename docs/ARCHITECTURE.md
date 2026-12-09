@@ -265,12 +265,15 @@ changed to fail on such values instead, in the same change (decision 102).
 ### DataSource
 - A trait (`files/source/`): schema, row count, `read(range)`, and
   `read_columns(range, names)` for sources that store columns apart.
-- A Parquet file read eagerly is read into memory when it decodes to no
-  more than the memory budget (checked while reading: the footer's sizes
-  aren't trusted, #157).
-- `PagedSource` otherwise, and for lazy reads: chunks of 64K rows within row groups, decoded on
-  demand into an LRU cache of a quarter of the budget, the columns of a
-  chunk decoded on several cores.
+- A Parquet file is a `PagedSource`: chunks of 64K rows within row groups,
+  decoded on demand into an LRU cache of a quarter of the budget, the
+  columns of a chunk decoded on several cores.
+- Read eagerly, or later with `DataFrame::read_into_memory`
+  (`DataSource::load_into_memory`), its chunks are decoded in order into a
+  table, kept when it decodes to no more than the memory budget (checked
+  while reading: the footer's sizes aren't trusted, #157); reads then come
+  from the table. The GUI opens files lazily, so the first rows show at
+  once, and reads them into memory in the background (decision 117).
 - Both binaries use `mimalloc` as their allocator (decision 46): with the
   Windows system heap, the multi-GB allocations of sorts and saves were
   several times slower. Only visible on Windows.

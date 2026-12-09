@@ -427,3 +427,33 @@ fn new_file_takes_columns_and_rows() {
     assert_eq!(app.selected_rows(id), Some(1..2));
     assert!(doc.path().is_none(), "Save asks for a path");
 }
+
+#[test]
+fn opened_files_show_then_move_into_memory() {
+    use veta_core::source::SourceMode;
+    let dir = TempDir::new();
+    let path = dir.join("m.parquet");
+    fixtures::mixed_settings(&path);
+    let mut app = app();
+    let doc = Document::open(&path).unwrap();
+    let _ = app.update(Message::Opened(path.clone(), Ok(Loaded::new(doc))));
+    let id = app.tabs[0].id;
+    assert_eq!(
+        app.workbook.get(id).unwrap().source_mode(),
+        SourceMode::Paged
+    );
+    assert_eq!(app.transfers.len(), 1);
+
+    // Closing the tab cancels the reading.
+    let cancel = app.transfers[0].cancel.clone();
+    let _ = app.update(Message::CloseTab(id));
+    assert!(cancel.load(Ordering::Relaxed));
+
+    let app = app_with(&[&path]);
+    let id = app.tabs[0].id;
+    assert!(app.transfers.is_empty());
+    assert_eq!(
+        app.workbook.get(id).unwrap().source_mode(),
+        SourceMode::InMemory
+    );
+}

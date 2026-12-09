@@ -990,6 +990,7 @@
   "ST_MSG_IMPORT_FAILED": "Could not import {path}: {error}",
   "ST_MSG_OPEN_FAILED": "Could not open {path}: {error}",
   "ST_MSG_PASTE_WHERE": "Select where to paste first.",
+  "ST_MSG_READING_INTO_MEMORY": "Reading {name} into memory",
   "ST_MSG_RECENT_GONE": "{path} no longer exists. It was taken off the recent files.",
   "ST_MSG_RECIPE_EMPTY": "The recipe has no steps.",
   "ST_MSG_RECIPE_LOAD_FAILED": "Could not load the recipe: {error}",

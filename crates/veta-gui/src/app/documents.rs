@@ -29,13 +29,22 @@ impl App {
             Message::Opened(path, result) => {
                 self.opening.retain(|p| p != &path);
                 match result.map(|loaded| loaded.take()) {
-                    Ok(Some(document)) => self.add_document(&path, document),
+                    Ok(Some(document)) => return self.add_document(&path, document),
                     Ok(None) => {}
                     Err(veta_core::Error::Cancelled) => {}
                     Err(e) => self.errors.push(tr_with(
                         "ST_MSG_OPEN_FAILED",
                         &[("path", &path.display()), ("error", &error_text(&e))],
                     )),
+                }
+            }
+            Message::InMemory(id, result) => {
+                // Not read into memory (too large, cancelled, or a read
+                // error), it stays read as needed: errors show when rows are.
+                if result.is_ok_and(|read| read)
+                    && let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id)
+                {
+                    tab.grid.set_background(false);
                 }
             }
             Message::SaveTo(id, Some(path)) => return self.start_save(id, Some(path)),
@@ -292,15 +301,31 @@ impl App {
         Task::batch(tasks)
     }
 
-    /// Adds a newly opened or imported document as the active tab.
-    pub(crate) fn add_document(&mut self, path: &Path, mut document: Document) {
+    /// Adds a newly opened or imported document as the active tab, and
+    /// starts reading its file into memory if it fits.
+    pub(crate) fn add_document(&mut self, path: &Path, mut document: Document) -> Task<Message> {
         if document.path().is_none() {
             // Imported data: save with the user's defaults for new files.
             document.set_initial_writer_settings(self.config.new_files.settings());
         }
+        let job = document.memory_job();
         self.add_tab(document);
         self.config.add_recent(path);
         self.save_config();
+        let (Some(job), Some(id)) = (job, self.active) else {
+            return Task::none();
+        };
+        let label = tr_with("ST_MSG_READING_INTO_MEMORY", &[("name", &file_label(path))]);
+        let task = self.start_transfer(
+            None,
+            label,
+            move |report| job.run(report),
+            move |result| Message::InMemory(id, result),
+        );
+        if let Some(transfer) = self.transfers.last_mut() {
+            transfer.document = Some(id);
+        }
+        task
     }
 
     fn add_tab(&mut self, document: Document) {
@@ -332,6 +357,9 @@ impl App {
         let Some(index) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
+        for transfer in self.transfers.iter().filter(|t| t.document == Some(id)) {
+            transfer.cancel.store(true, Ordering::Relaxed);
+        }
         self.tabs.remove(index);
         self.workbook.close(id);
         if self.active == Some(id) {

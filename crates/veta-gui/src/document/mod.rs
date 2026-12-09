@@ -25,7 +25,7 @@ use veta_core::{CastOptions, Error, OnError, Result, WriterSettings};
 
 pub(crate) use commands::{Command, is_positional};
 pub(crate) use filter::{Condition, Filter, FilterOp};
-pub(crate) use jobs::{ComputeJob, SaveJob, Saved, run_with_progress};
+pub(crate) use jobs::{ComputeJob, MemoryJob, SaveJob, Saved, run_with_progress};
 pub(crate) use workbook::{DocumentId, Workbook};
 
 /// Whether a document's steps have all run, one is running, or one is
@@ -108,21 +108,21 @@ impl Document {
         }
     }
 
-    /// Opens a Parquet file (into memory if it fits).
+    /// Opens a Parquet file read as needed, so its first rows show at
+    /// once; [`Self::memory_job`] reads it into memory after, if it fits.
     pub(crate) fn open(path: &Path) -> Result<Self> {
-        let frame = veta_core::read_parquet(path, false)?;
+        let frame = veta_core::read_parquet(path, true)?;
         let mut doc = Self::over(frame, Some(path.to_owned()), None);
         doc.saved = Some(doc.frame.clone());
         Ok(doc)
     }
 
-    /// Opens a Parquet file read as needed.
-    #[cfg(test)]
-    pub(crate) fn open_lazy(path: &Path) -> Result<Self> {
-        let frame = veta_core::read_parquet(path, true)?;
-        let mut doc = Self::over(frame, Some(path.to_owned()), None);
-        doc.saved = Some(doc.frame.clone());
-        Ok(doc)
+    /// Reading the file the document's data is read from as needed into
+    /// memory (it is used from there once read); `None` when there is none.
+    pub(crate) fn memory_job(&self) -> Option<MemoryJob> {
+        (self.path.is_some() && self.source_mode() == SourceMode::Paged).then(|| MemoryJob {
+            frame: self.frame.clone(),
+        })
     }
 
     /// A new, unsaved document holding data imported from `path` (read by

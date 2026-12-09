@@ -10,6 +10,8 @@ pub struct Transfer {
     pub id: u64,
     /// The file being imported, if this is an import.
     pub(crate) importing: Option<PathBuf>,
+    /// The document it works on, cancelled when that closes.
+    pub(crate) document: Option<DocumentId>,
     pub label: String,
     pub progress: f32,
     pub(crate) cancel: Arc<AtomicBool>,

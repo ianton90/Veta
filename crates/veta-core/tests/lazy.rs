@@ -101,3 +101,33 @@ fn formula_of_no_columns_after_a_sort() {
     assert_eq!(ids(&numbered, "n"), [1, 2, 3, 4, 5]);
     assert_eq!(ids(&numbered, "id"), [4, 3, 2, 1, 0]);
 }
+
+#[test]
+fn a_file_read_as_needed_moves_into_memory() {
+    let dir = TempDir::new();
+    let path = dir.path().join("large.parquet");
+    fixtures::large(&path, ROWS, 100_000);
+    let eager = read_parquet(&path, false).unwrap();
+    let lazy = read_parquet(&path, true).unwrap();
+    let filtered = lazy.filter(col("id").greater_eq(250_000)).unwrap();
+    assert_eq!(lazy.head(3).unwrap().num_rows(), 3);
+
+    // Cancelled, it stays read as needed.
+    let progress = veta_core::Progress::new();
+    progress.cancel();
+    let err = lazy
+        .with_progress(&progress)
+        .read_into_memory()
+        .unwrap_err();
+    assert!(matches!(err, Error::Cancelled));
+    assert_eq!(lazy.source_mode(), veta_core::SourceMode::Paged);
+
+    assert!(filtered.read_into_memory().unwrap());
+    // Frames over the same file read share it.
+    assert_eq!(lazy.source_mode(), veta_core::SourceMode::InMemory);
+    assert_eq!(ids(&lazy, "id"), ids(&eager, "id"));
+    assert_eq!(
+        ids(&filtered, "id"),
+        (250_000..ROWS as i64).collect::<Vec<_>>()
+    );
+}

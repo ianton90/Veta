@@ -32,6 +32,8 @@ pub(crate) enum Message {
     /// A frame is drawn (only while something animates).
     Frame(std::time::Instant),
     Opened(PathBuf, Result<Loaded, veta_core::Error>),
+    /// A document's file was read into memory (`true`), or didn't fit.
+    InMemory(DocumentId, Result<bool, veta_core::Error>),
     /// A CSV import finished, with what it found.
     Imported(
         PathBuf,
@@ -159,6 +161,7 @@ impl Message {
             | M::FilesPicked(..)
             | M::Remote(..)
             | M::Opened(..)
+            | M::InMemory(..)
             | M::SaveTo(..)
             | M::Saved(..)
             | M::SelectTab(..)

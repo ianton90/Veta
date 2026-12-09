@@ -9,7 +9,7 @@ use std::fmt;
 use std::fs::File;
 use std::ops::Range;
 use std::sync::mpsc::Receiver;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use arrow::compute::concat_batches;
 use arrow::datatypes::{Schema, SchemaRef};
@@ -20,6 +20,8 @@ use parquet::arrow::arrow_reader::{
 
 use crate::error::{Error, Result};
 use crate::expr::Groups;
+use crate::plan::store::Table;
+use crate::plan::{Progress, Task};
 
 /// How a source holds its data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +64,14 @@ pub trait DataSource: fmt::Debug + Send + Sync {
     /// Rows `runs` (sorted, apart) of the columns named in `names` (in the
     /// schema's order), one run after another. Sources that store rows in
     /// pages skip the pages between runs.
+    /// Reads a source read as needed into memory, if it fits the memory
+    /// budget, reporting to `progress` (which can cancel it); later reads
+    /// come from memory. Whether the source is now in memory; `false` for
+    /// sources that can't be.
+    fn load_into_memory(&self, _progress: Option<&Progress>) -> Result<bool> {
+        Ok(false)
+    }
+
     fn read_runs(&self, runs: &[Range<usize>], names: &[String]) -> Result<RecordBatch> {
         let (Some(first), Some(last)) = (runs.first(), runs.last()) else {
             return self.read_columns(0..0, names);
@@ -261,6 +271,9 @@ pub struct PagedSource {
     /// Held while decoding through the source's own handle (no extra
     /// handles can be opened): its readers share one file position.
     shared: Mutex<()>,
+    /// The whole file, once read into memory
+    /// ([`DataSource::load_into_memory`]): reads then come from it.
+    memory: OnceLock<Arc<Table>>,
 }
 
 /// Row group readers positioned at chunk `next`, for these columns. The
@@ -444,6 +457,7 @@ impl PagedSource {
             decoding: std::sync::atomic::AtomicUsize::new(0),
             shared: Mutex::new(()),
             path: None,
+            memory: OnceLock::new(),
         }
     }
 
@@ -716,6 +730,49 @@ impl fmt::Debug for PagedSource {
     }
 }
 
+impl PagedSource {
+    /// Every chunk, decoded in order (taken from the cache where it has
+    /// them), as a table; `None` once they pass `budget` bytes.
+    fn read_all(&self, budget: usize, progress: Option<&Progress>) -> Result<Option<Arc<Table>>> {
+        if let Some(progress) = progress {
+            progress.start(Task::Reading, self.num_rows as u64);
+        }
+        let mut batches = Vec::new();
+        let mut bytes = 0usize;
+        for index in 0..self.chunks.len() {
+            let cached = self.lock_cache().batches.get(&index).cloned();
+            let batch = match cached {
+                Some(batch) => batch,
+                None => self.load_chunk(index)?,
+            };
+            bytes = bytes.saturating_add(batch.get_array_memory_size());
+            if bytes > budget {
+                return Ok(None);
+            }
+            if let Some(progress) = progress {
+                progress.advance(batch.num_rows() as u64)?;
+            }
+            batches.push(batch);
+        }
+        // When deleted for disk space, read again from the file.
+        let rebuild = self.path.as_ref().map(|(path, _, _)| {
+            let (path, metadata) = (path.clone(), self.metadata.clone());
+            Box::new(move || {
+                let file = File::open(&path)?;
+                ParquetRecordBatchReaderBuilder::new_with_metadata(file, metadata.clone())
+                    .build()?
+                    .map(|batch| Ok(batch?))
+                    .collect()
+            }) as crate::plan::store::Rebuild
+        });
+        Ok(Some(Table::with_rebuild(
+            self.schema.clone(),
+            batches,
+            rebuild,
+        )?))
+    }
+}
+
 impl DataSource for PagedSource {
     fn schema(&self) -> SchemaRef {
         self.schema.clone()
@@ -726,10 +783,46 @@ impl DataSource for PagedSource {
     }
 
     fn mode(&self) -> SourceMode {
-        SourceMode::Paged
+        match self.memory.get() {
+            Some(_) => SourceMode::InMemory,
+            None => SourceMode::Paged,
+        }
+    }
+
+    fn load_into_memory(&self, progress: Option<&Progress>) -> Result<bool> {
+        if self.memory.get().is_some() {
+            return Ok(true);
+        }
+        let budget = crate::memory::budget();
+        // The footer's sizes can't be trusted: what the chunks decode to
+        // is counted too.
+        let file_size = self.file.metadata()?.len();
+        let size = crate::files::parquet::file_info(self.metadata.metadata(), file_size)
+            .uncompressed_size()
+            .max(file_size);
+        if usize::try_from(size).is_ok_and(|s| s <= budget)
+            && let Some(table) = self.read_all(budget, progress)?
+        {
+            let _ = self.memory.set(table);
+            // The chunks kept for reading as needed aren't needed now.
+            let mut cache = self.lock_cache();
+            cache.batches.clear();
+            cache.order.clear();
+            cache.bytes = 0;
+            drop(cache);
+            drop(std::mem::take(&mut *self.lock_cursors()));
+        }
+        Ok(self.memory.get().is_some())
+    }
+
+    fn take(&self, rows: &[u32], names: &[String]) -> Option<Result<RecordBatch>> {
+        self.memory.get()?.take(rows, names)
     }
 
     fn read(&self, range: Range<usize>) -> Result<RecordBatch> {
+        if let Some(table) = self.memory.get() {
+            return table.read(range);
+        }
         let range = clamp(range, self.num_rows);
         let mut parts = Vec::new();
         for (index, span) in self.chunks.covering(range.clone()) {
@@ -741,11 +834,18 @@ impl DataSource for PagedSource {
         Ok(concat_batches(&self.schema, &parts)?)
     }
 
+    /// `None` once in memory, where rows are read alike wherever they are.
     fn row_groups(&self, names: &[String]) -> Option<Groups> {
+        if self.memory.get().is_some() {
+            return None;
+        }
         Some(pages::groups(self.metadata.metadata(), &self.schema, names))
     }
 
     fn read_runs(&self, runs: &[Range<usize>], names: &[String]) -> Result<RecordBatch> {
+        if let Some(table) = self.memory.get() {
+            return table.read_runs(runs, names);
+        }
         let columns = self.positions(names);
         let schema = Arc::new(self.schema.project(&columns)?);
         let mut parts = Vec::new();
@@ -785,6 +885,9 @@ impl DataSource for PagedSource {
     }
 
     fn read_columns(&self, range: Range<usize>, names: &[String]) -> Result<RecordBatch> {
+        if let Some(table) = self.memory.get() {
+            return table.read_columns(range, names);
+        }
         let range = clamp(range, self.num_rows);
         let columns = self.positions(names);
         let schema = Arc::new(self.schema.project(&columns)?);

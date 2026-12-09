@@ -21,10 +21,10 @@ impl App {
                 self.opening.retain(|p| p != &path);
                 match result.map(|slot| slot.take()) {
                     Ok(Some((document, report))) => {
-                        self.add_document(&path, document);
                         if let Some(summary) = crate::i18n::model::import_report(&report) {
                             self.errors.push(summary);
                         }
+                        return self.add_document(&path, document);
                     }
                     Ok(None) => {}
                     Err(veta_core::Error::Cancelled) => {}
@@ -201,6 +201,7 @@ impl App {
         self.transfers.push(Transfer {
             id,
             importing,
+            document: None,
             label,
             progress: 0.0,
             cancel: cancel.clone(),

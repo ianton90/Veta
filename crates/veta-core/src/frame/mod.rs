@@ -279,6 +279,27 @@ impl DataFrame {
             .unwrap_or(crate::source::SourceMode::InMemory)
     }
 
+    /// Reads the file this frame's data is read from as needed into
+    /// memory, if it fits the memory budget; reads (of this frame and of
+    /// every frame over the same file read) then come from memory. Reports
+    /// to the frame's [`Progress`](crate::Progress), which can cancel it.
+    /// Whether the data is now in memory.
+    ///
+    /// A front end can open a file with `read_parquet(path, true)`, show
+    /// its first rows at once, and call this in the background.
+    pub fn read_into_memory(&self) -> Result<bool> {
+        let progress = self.context().progress;
+        let mut in_memory = true;
+        for node in self.node.chain() {
+            if let crate::plan::Effect::Data(source) = node.effect()
+                && source.mode() == crate::source::SourceMode::Paged
+            {
+                in_memory &= source.load_into_memory(progress.as_ref())?;
+            }
+        }
+        Ok(in_memory)
+    }
+
     /// Columns with their types, nullability and metadata.
     pub fn schema(&self) -> SchemaRef {
         self.node.schema().clone()

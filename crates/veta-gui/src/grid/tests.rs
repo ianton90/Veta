@@ -6,7 +6,7 @@ use veta_testkit::{TempDir, fixtures};
 fn open_large(dir: &TempDir, rows: usize) -> Document {
     let path = dir.join("large.parquet");
     fixtures::large(&path, rows, 50_000);
-    Document::open_lazy(&path).unwrap()
+    Document::open(&path).unwrap()
 }
 
 fn resized(view: &mut GridView, doc: &Document, rows: usize) {

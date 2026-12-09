@@ -37,8 +37,18 @@ fn app_with(paths: &[&Path]) -> App {
     for path in paths {
         let doc = Document::open(path).unwrap();
         let _ = app.update(Message::Opened(path.to_path_buf(), Ok(Loaded::new(doc))));
+        finish_reading_into_memory(&mut app);
     }
     app
+}
+
+/// Reads the file just opened into memory here, as the worker would.
+fn finish_reading_into_memory(app: &mut App) {
+    let transfer = app.transfers.last().expect("reading into memory");
+    let (transfer, id) = (transfer.id, transfer.document.expect("of a document"));
+    let job = app.workbook.get(id).and_then(Document::memory_job).unwrap();
+    let _ = app.update(Message::InMemory(id, job.run(&mut |_| true)));
+    let _ = app.update(Message::TransferDone(transfer));
 }
 
 /// Runs the background job started for document `id` here, as the worker

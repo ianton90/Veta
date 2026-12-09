@@ -1,5 +1,5 @@
 //! Work run off the UI thread: computing a step that needs its whole input,
-//! and saving.
+//! reading a file into memory, and saving.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -63,6 +63,20 @@ impl ComputeJob {
             },
             report,
         )
+    }
+}
+
+/// Reading a document's file into memory, once it shows (decision 117).
+#[derive(Debug, Clone)]
+pub(crate) struct MemoryJob {
+    pub(crate) frame: DataFrame,
+}
+
+impl MemoryJob {
+    /// Whether the file is now in memory (it isn't if it doesn't fit).
+    pub(crate) fn run(&self, report: &mut dyn FnMut(f32) -> bool) -> Result<bool> {
+        let frame = &self.frame;
+        run_with_progress(|p| frame.with_progress(p).read_into_memory(), report)
     }
 }
 
