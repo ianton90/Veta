@@ -1,8 +1,9 @@
 # Copy to .github/workflows/release.yml to enable it.
 #
-# Builds release packages on every OS. Runs for version tags (v0.8.0) and
-# by hand (Actions → Release → Run workflow). On a tag it creates a draft
-# GitHub release with the packages; review and publish it by hand.
+# Builds release packages on every OS. Runs for version tags (v1.0.0,
+# v1.0.0-beta.1) and by hand (Actions → Release → Run workflow). On a tag it
+# creates a draft GitHub release with the packages, a pre-release for tags
+# with a suffix (-beta.1); review and publish it by hand.
 # Checks (fmt, clippy, tests) still run locally before pushing (CLAUDE.md).
 # See docs/RELEASING.md.
 name: Release
@@ -111,4 +112,8 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           # The changelog section for this version.
           awk -v v="$version" '/^## /{p = index($0, "## " v) == 1; next} p' CHANGELOG.md > notes.md
-          gh release create "$GITHUB_REF_NAME" dist/* --draft --title "Veta $version" --notes-file notes.md
+          # 1.0.0-beta.1 and the like are pre-releases, never "Latest".
+          prerelease=()
+          [[ "$version" == *-* ]] && prerelease=(--prerelease)
+          gh release create "$GITHUB_REF_NAME" dist/* --draft "${prerelease[@]}" \
+            --title "Veta $version" --notes-file notes.md

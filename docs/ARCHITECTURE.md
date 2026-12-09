@@ -628,7 +628,7 @@ source, as readable JSON, one entry per step named after its method:
 
 ```json
 { "format": "veta-recipe", "version": 2, "name": "sales",
-  "created_with": "veta 0.8.0", "source_file": "sales.parquet",
+  "created_with": "veta 1.0.0", "source_file": "sales.parquet",
   "steps": [
     { "filter": { "condition": "[amount] > 100" } },
     { "apply_formula": { "name": "net", "formula": "[amount] * 0.79" } },

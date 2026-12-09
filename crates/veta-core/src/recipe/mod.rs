@@ -7,7 +7,7 @@
 //!   "format": "veta-recipe",
 //!   "version": 2,
 //!   "name": "sales",
-//!   "created_with": "veta 0.8.0",
+//!   "created_with": "veta 1.0.0",
 //!   "source_file": "sales.parquet",
 //!   "steps": [
 //!     { "rename": { "names": [["name", "label"]] } },
@@ -48,7 +48,7 @@ pub struct Recipe {
     version: u32,
     #[serde(default)]
     pub name: String,
-    /// The program that wrote it (`veta 0.8.0`).
+    /// The program that wrote it (`veta 1.0.0`).
     #[serde(default)]
     pub created_with: String,
     /// The file the steps were made on.

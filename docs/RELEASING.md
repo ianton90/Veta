@@ -4,16 +4,31 @@
 
 - The version is `MAJOR.MINOR.PATCH` ([SemVer](https://semver.org)), set
   once in the root `Cargo.toml` (`[workspace.package] version`). It appears
-  in tags (`v0.8.0`), archive names, About and `--version`.
+  in tags (`v1.0.0`), archive names, About and `--version`.
   - PATCH: fixes only. MINOR: new features. MAJOR: breaking changes (file
     formats such as recipes, CLI options). While MAJOR is 0, MINOR may also
     break things.
-  - Pre-releases: `0.8.0-beta.1`.
+  - Pre-releases: `1.0.0-beta.1`, `1.0.0-rc.1`. Windows and macOS version
+    fields take numbers only, so the installer's file version and the
+    app's short version are `1.0.0`; the full version shows in names,
+    About and `--version`.
 - Every build also has a **build number**: `$VETA_BUILD_NUMBER` if set,
   otherwise the commit count of the checkout. It and the short commit hash
-  are shown next to the version, e.g. `0.8.0 (build 51, 341f5c6)`, and will
+  are shown next to the version, e.g. `1.0.0 (build 51, 341f5c6)`, and will
   go into the Windows file version's fourth field and the macOS build
   number once installers exist (#51).
+
+## Branches
+
+- `dv`: development; every change goes here first.
+- `qa`: betas. Merged from `dv` when a pre-release is made; its tags
+  (`v1.0.0-beta.1`) become **pre-releases** on GitHub (labelled so, never
+  shown as the latest version).
+- `pr`: releases. Merged from `qa` once a beta holds up; its tags
+  (`v1.0.0`) become releases.
+
+GitHub keeps one list of releases for the repository: a release belongs to
+its tag, and the tag to a commit on one of these branches.
 
 ## Steps
 
@@ -21,8 +36,9 @@
    (fmt, clippy, tests).
 2. Bump the version in `Cargo.toml` (and `Cargo.lock` via `cargo build`).
    Move the notes under a new heading in `CHANGELOG.md`.
-3. Commit (`Release 0.8.0`) and push to `dv`.
-4. Push the tag `vX.Y.Z`. GitHub Actions (`.github/workflows/release.yml`;
+3. Commit (`Release 1.0.0-beta.1`) and push to `dv`. Merge `dv` into `qa`
+   (a beta) or `qa` into `pr` (a release) and push that branch.
+4. Push the tag `vX.Y.Z` (or `vX.Y.Z-beta.N`) on that branch's commit. GitHub Actions (`.github/workflows/release.yml`;
    kept in `packaging/ci/release.yml` until it is copied there, since
    pushing workflow files needs a token with the `workflow` scope)
    builds every package on Linux, Windows and macOS and creates a **draft**
@@ -59,8 +75,7 @@
    (`$APPIMAGETOOL`, on `PATH`, or `~/.cache/veta-tools/appimagetool`); the
    `.dmg` needs macOS. The Windows `.zip` uses `zip`, `7z` or PowerShell,
    whichever is found first. A missing tool skips that package with a warning.
-5. Try the packages on each OS, then publish the draft release and merge
-   `dv` into `pr`.
+5. Try the packages on each OS, then publish the draft release.
 
 ## Packages
 

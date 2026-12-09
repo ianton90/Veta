@@ -109,7 +109,7 @@ installer() { # <bin dir> <arch>
     local src
     src=$(mktemp -d)
     cp "$1/veta.exe" "$1/veta-cli.exe" README.md LICENSE CHANGELOG.md "$src/"
-    (cd packaging/windows && "$makensis" -V2 -DVERSION="$version" -DBUILD="$build" \
+    (cd packaging/windows && "$makensis" -V2 -DVERSION="$version" -DNUMBER="${version%%-*}" -DBUILD="$build" \
         -DSRC="$(native_path "$src")" \
         -DOUT="$(native_path "$root/dist/veta-$version-windows-$2.exe")" veta.nsi)
     rm -rf "$src"

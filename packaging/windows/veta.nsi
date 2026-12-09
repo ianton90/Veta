@@ -12,6 +12,10 @@ Unicode true
 !ifndef VERSION
   !error "VERSION is not defined"
 !endif
+; Windows version fields take numbers only: 1.0.0 of 1.0.0-beta.1.
+!ifndef NUMBER
+  !define NUMBER "${VERSION}"
+!endif
 !ifndef BUILD
   !define BUILD 0
 !endif
@@ -43,10 +47,10 @@ ManifestDPIAware true
 !define MULTIUSER_INSTALLMODE_DEFAULT_REGISTRY_VALUENAME "InstallDir"
 !include "MultiUser.nsh"
 
-VIProductVersion "${VERSION}.${BUILD}"
+VIProductVersion "${NUMBER}.${BUILD}"
 VIAddVersionKey "ProductName" "${APP}"
 VIAddVersionKey "ProductVersion" "${VERSION} (build ${BUILD})"
-VIAddVersionKey "FileVersion" "${VERSION}.${BUILD}"
+VIAddVersionKey "FileVersion" "${NUMBER}.${BUILD}"
 VIAddVersionKey "FileDescription" "${APP} installer"
 VIAddVersionKey "LegalCopyright" "Apache-2.0"
 

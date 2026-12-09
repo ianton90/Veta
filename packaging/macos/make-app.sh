@@ -12,7 +12,8 @@ app="$work/Veta.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 cp "$src/veta" "$src/veta-cli" "$app/Contents/MacOS/"
 cp "$here/../icons/veta.icns" "$app/Contents/Resources/veta.icns"
-sed -e "s/@VERSION@/$version/" -e "s/@BUILD@/$build/" "$here/Info.plist" > "$app/Contents/Info.plist"
+# macOS takes numbers only as the version: 1.0.0 of 1.0.0-beta.1.
+sed -e "s/@VERSION@/${version%%-*}/" -e "s/@BUILD@/$build/" "$here/Info.plist" > "$app/Contents/Info.plist"
 # Unsigned: ad-hoc sign so Apple Silicon runs it (first launch: right-click → Open).
 codesign --force --deep --sign - "$app" || true
 mkdir "$work/dmg"
