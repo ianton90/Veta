@@ -157,7 +157,8 @@ veta-gui/src/
                          corner, so every renderer clips it (decision 104)
   panes/                 formula bar, status bar, right-click menu,
                          side_pane/ (steps, stats, file), functions.rs
-                         (the function library beside formula boxes),
+                         (the function library beside formula boxes;
+                         functions/types.rs its Types tab),
                          preview.rs (a formula's values on rows in sight)
   dialogs/               one file per dialog (shortcuts.rs lists the
                          keyboard shortcuts); mod.rs has the shared

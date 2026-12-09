@@ -27,22 +27,7 @@ pub fn side_pane<'a>(
         let selected = side == target;
         button(text(tr(label)).size(ui.small()))
             .padding([4, 10])
-            .style(move |_theme: &Theme, status| {
-                let mut style = subtle_button(t, status);
-                if selected {
-                    style.text_color = t.primary;
-                    style.border = Border {
-                        color: t.primary,
-                        width: 0.0,
-                        radius: 4.0.into(),
-                    };
-                    style.background = Some(Background::Color(Color {
-                        a: 0.1,
-                        ..t.primary
-                    }));
-                }
-                style
-            })
+            .style(move |_theme: &Theme, status| tab_button(t, selected, status))
             .on_press(Message::SideTab(target))
     };
     let tabs = row![

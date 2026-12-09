@@ -67,7 +67,7 @@ fn every_function_is_described_in_every_language() {
         let Some(("ST", rest)) = tag.split_once("_FN_") else {
             continue;
         };
-        if ["GROUP_", "SEARCH", "NONE_FOUND"]
+        if ["GROUP_", "SEARCH", "NONE_FOUND", "TAB_"]
             .iter()
             .any(|p| rest.starts_with(p))
         {
@@ -152,4 +152,17 @@ fn inserts_at_the_cursor() {
         panic!("no step");
     };
     assert_eq!(formula, "1 + sqrt(9) * one");
+}
+
+#[test]
+fn groups_open_by_hand_or_while_searching() {
+    let mut panel = Functions::default();
+    assert!(!panel.is_open("math"));
+    panel.update(FunctionsMessage::Toggle("math"));
+    assert!(panel.is_open("math") && !panel.is_open("text"));
+    panel.update(FunctionsMessage::Search("upper".into()));
+    assert!(panel.is_open("text"));
+    panel.update(FunctionsMessage::Search(String::new()));
+    panel.update(FunctionsMessage::Toggle("math"));
+    assert!(!panel.is_open("math"));
 }

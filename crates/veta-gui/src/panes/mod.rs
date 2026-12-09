@@ -298,6 +298,24 @@ fn surface(t: Tokens) -> container::Style {
         .color(t.text)
 }
 
+/// A tab of a row of tabs: subtle, the selected one tinted.
+pub(crate) fn tab_button(t: Tokens, selected: bool, status: button::Status) -> button::Style {
+    let mut style = subtle_button(t, status);
+    if selected {
+        style.text_color = t.primary;
+        style.border = Border {
+            color: t.primary,
+            width: 0.0,
+            radius: 4.0.into(),
+        };
+        style.background = Some(Background::Color(Color {
+            a: 0.1,
+            ..t.primary
+        }));
+    }
+    style
+}
+
 pub(crate) fn subtle_button(t: Tokens, status: button::Status) -> button::Style {
     let alpha = match status {
         button::Status::Pressed => 0.2,
