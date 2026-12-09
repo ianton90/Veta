@@ -211,13 +211,12 @@ impl<Message> Widget<Message, Theme, Renderer> for Grid<'_, Message> {
             if shell.is_event_captured() {
                 return;
             }
-            // Keys the text input doesn't use apply the edit and move.
-            if let Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. }) = event {
+            // Keys the text input doesn't use apply the edit and move (Tab
+            // moves to the next control: the app handles it).
+            if let Event::Keyboard(keyboard::Event::KeyPressed { key, .. }) = event {
                 let nav = match key.as_ref() {
                     keyboard::Key::Named(Named::ArrowUp) => Some(Nav::Up),
                     keyboard::Key::Named(Named::ArrowDown) => Some(Nav::Down),
-                    keyboard::Key::Named(Named::Tab) if modifiers.shift() => Some(Nav::Left),
-                    keyboard::Key::Named(Named::Tab) => Some(Nav::Right),
                     _ => None,
                 };
                 if let Some(nav) = nav {

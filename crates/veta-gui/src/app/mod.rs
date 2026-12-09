@@ -9,6 +9,7 @@ mod documents;
 mod editing;
 mod file_settings;
 mod filter;
+mod focus;
 mod menus;
 mod messages;
 mod recipes;
@@ -318,17 +319,6 @@ impl App {
 
     /// Focuses the next (or, `back`, previous) control that takes the
     /// keyboard: inside the open dialog, else anywhere in the window.
-    fn move_focus(&self, back: bool) -> Task<Message> {
-        use iced::advanced::widget::operate;
-        use iced::advanced::widget::operation::{focusable, scope};
-        match (self.dialog.is_some(), back) {
-            (true, false) => operate(scope(DIALOG_ID, focusable::focus_next())),
-            (true, true) => operate(scope(DIALOG_ID, focusable::focus_previous())),
-            (false, false) => iced::widget::operation::focus_next(),
-            (false, true) => iced::widget::operation::focus_previous(),
-        }
-    }
-
     fn subscription(&self) -> Subscription<Message> {
         let events = event::listen_with(|event, status, _window| match event {
             iced::Event::Window(window::Event::FileDropped(path)) => {
@@ -353,9 +343,15 @@ impl App {
                 Action::for_named_key(named).map(Message::Action)
             }
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })
-                if modifiers.command() && status == event::Status::Ignored =>
+                if modifiers.command() =>
             {
                 match key.as_ref() {
+                    // A text field uses these itself while it has focus.
+                    keyboard::Key::Character("a" | "c" | "v" | "x" | "y" | "z")
+                        if status == event::Status::Captured =>
+                    {
+                        None
+                    }
                     keyboard::Key::Character(c) => {
                         Action::for_key(c, modifiers.shift()).map(Message::Action)
                     }
@@ -380,7 +376,12 @@ impl App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
-        let task = self.handle(message);
+        let had_dialog = self.dialog.is_some();
+        let mut task = self.handle(message);
+        if had_dialog && self.dialog.is_none() {
+            // The keyboard goes back to the table.
+            task = task.chain(iced::widget::operation::focus(GRID_ID));
+        }
         // Tables follow the zoom, fonts and theme, whatever changed them
         // (nothing happens when the size is the same).
         self.apply_table_size();

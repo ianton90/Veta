@@ -77,7 +77,10 @@ impl App {
                     }
                 }
             }
-            Message::SelectTab(id) => self.active = Some(id),
+            Message::SelectTab(id) => {
+                self.active = Some(id);
+                return iced::widget::operation::focus(GRID_ID);
+            }
             Message::CloseTab(id) => return self.request_close(vec![id], false),
             Message::CloseRequested => {
                 let all = self.tabs.iter().map(|t| t.id).collect();
@@ -312,8 +315,9 @@ impl App {
         self.add_tab(document);
         self.config.add_recent(path);
         self.save_config();
+        let focus = iced::widget::operation::focus(GRID_ID);
         let (Some(job), Some(id)) = (job, self.active) else {
-            return Task::none();
+            return focus;
         };
         let label = tr_with("ST_MSG_READING_INTO_MEMORY", &[("name", &file_label(path))]);
         let task = self.start_transfer(
@@ -325,7 +329,7 @@ impl App {
         if let Some(transfer) = self.transfers.last_mut() {
             transfer.document = Some(id);
         }
-        task
+        Task::batch([focus, task])
     }
 
     fn add_tab(&mut self, document: Document) {

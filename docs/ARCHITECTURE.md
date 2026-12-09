@@ -132,6 +132,8 @@ veta-gui/src/
     messages.rs          Message
     actions.rs           the ribbon Action dispatcher; panes, theme
     view.rs              the window
+    focus.rs             Tab and Shift+Tab between controls, scrolled
+                         into sight
     documents.rs editing.rs clipboard.rs rows.rs columns.rs steps.rs
     filter.rs stats.rs menus.rs
                          one file per area: its message handlers, then its

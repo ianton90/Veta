@@ -48,7 +48,7 @@ impl<Message> Grid<'_, Message> {
         fill(renderer, regions.bounds, self.tokens.background);
         self.draw_body(renderer, &frame);
         self.draw_column_lines(renderer, &frame);
-        self.draw_selection(renderer, &frame);
+        self.draw_selection(renderer, &frame, state.focused);
         self.draw_header(renderer, &frame);
         self.draw_row_numbers(renderer, &frame);
         self.draw_scrollbars(renderer, regions);
@@ -339,7 +339,9 @@ impl<Message> Grid<'_, Message> {
     }
 
     /// The outline of the selected cell, or of the selected line in it.
-    fn draw_selection(&self, renderer: &mut Renderer, frame: &Frame) {
+    /// The selected cell's border: in the selection color while the table
+    /// has keyboard focus, grey while another control has it.
+    fn draw_selection(&self, renderer: &mut Renderer, frame: &Frame, focused: bool) {
         let (view, m) = (self.view, frame.m);
         let Some((row, column)) = view.selected else {
             return;
@@ -365,7 +367,10 @@ impl<Message> Grid<'_, Message> {
                 Quad {
                     bounds: clip,
                     border: Border {
-                        color: self.tokens.selection,
+                        color: match focused {
+                            true => self.tokens.selection,
+                            false => self.tokens.muted_text,
+                        },
                         width: 2.0,
                         radius: 0.0.into(),
                     },
