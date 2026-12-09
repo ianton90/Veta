@@ -396,7 +396,9 @@ fn format_columns(
         .collect();
     let mut text = match plain.is_empty() {
         true => Vec::new(),
-        false => format_batch(&batch.project(&plain)?)?,
+        false => {
+            veta_core::display::format_batch_with(&batch.project(&plain)?, &super::date_formats())?
+        }
     };
     columns
         .iter()

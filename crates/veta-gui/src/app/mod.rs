@@ -264,6 +264,7 @@ impl App {
             notice: None,
         };
         app.config.apply_memory_budget();
+        crate::grid::set_date_formats(app.config.date_formats());
         crate::i18n::Translations::set_language(app.config.language());
         let open = app.open(files);
         let system = iced::system::theme().map(Message::SystemMode);
@@ -568,6 +569,13 @@ impl App {
                                 self.errors.retain(|e| Some(e) != missing.as_ref());
                             }
                             self.config.apply_memory_budget();
+                            if crate::grid::set_date_formats(self.config.date_formats()) {
+                                for tab in &mut self.tabs {
+                                    if let Some(doc) = self.workbook.get(tab.id) {
+                                        tab.grid.refresh(doc);
+                                    }
+                                }
+                            }
                             self.save_config();
                             self.dialog = None;
                             if changed {

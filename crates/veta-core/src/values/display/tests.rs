@@ -146,3 +146,34 @@ mod nested_tests {
         assert_eq!(cells[1][1].as_deref(), Some("{x: -1, y: null}"));
     }
 }
+
+#[test]
+fn dates_and_timestamps_in_chosen_formats() {
+    assert_eq!(DateFormats::sample_date("%d/%m/%Y").unwrap(), "31/01/2024");
+    assert_eq!(
+        DateFormats::sample_timestamp("%d %b %Y %H:%M").unwrap(),
+        "31 Jan 2024 09:30"
+    );
+    for bad in ["%Q", "", "%"] {
+        let error = DateFormats::sample_date(bad).unwrap_err();
+        assert!(
+            error.to_string().contains("not a valid date format"),
+            "{bad}"
+        );
+    }
+    let batch = RecordBatch::try_from_iter([(
+        "d",
+        Arc::new(arrow::array::Date32Array::from(vec![Some(19753), None])) as _,
+    )])
+    .unwrap();
+    let formats = DateFormats {
+        date: Some("%d.%m.%Y".into()),
+        timestamp: None,
+    };
+    let rows = format_batch_with(&batch, &formats).unwrap();
+    assert_eq!(rows, [vec![Some("31.01.2024".to_owned())], vec![None]]);
+    assert_eq!(
+        format_batch(&batch).unwrap()[0][0].as_deref(),
+        Some("2024-01-31")
+    );
+}

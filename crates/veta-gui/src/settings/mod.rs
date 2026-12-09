@@ -33,6 +33,11 @@ pub struct Draft {
     theme_size: f32,
     font_size: String,
     table_font_size: String,
+    date_format: FormatChoice,
+    /// The pattern typed for a custom date format.
+    date_custom: String,
+    timestamp_format: FormatChoice,
+    timestamp_custom: String,
     memory_mib: String,
     /// Shown when `memory_mib` is empty: the default budget.
     memory_placeholder: String,
@@ -52,6 +57,10 @@ pub enum SettingsMessage {
     FontSearch(String),
     FontSize(String),
     TableFontSize(String),
+    DateFormat(FormatChoice),
+    DateCustom(String),
+    TimestampFormat(FormatChoice),
+    TimestampCustom(String),
     Memory(String),
     Compression(Compression),
     Level(Level),
@@ -108,6 +117,93 @@ impl std::fmt::Display for FontChoice {
             Self::Installed(name) => f.write_str(name),
             Self::Missing(name) => {
                 f.write_str(&tr_with("ST_SETTINGS_FONT_MISSING", &[("font", name)]))
+            }
+        }
+    }
+}
+
+/// Date formats offered besides ISO 8601 (chrono patterns).
+const DATE_PRESETS: [&str; 5] = ["%d/%m/%Y", "%m/%d/%Y", "%d.%m.%Y", "%d %b %Y", "%b %d, %Y"];
+/// Timestamp formats offered besides ISO 8601.
+const TIMESTAMP_PRESETS: [&str; 4] = [
+    "%Y-%m-%d %H:%M:%S",
+    "%d/%m/%Y %H:%M:%S",
+    "%m/%d/%Y %I:%M:%S %p",
+    "%d %b %Y %H:%M",
+];
+
+/// An entry of a date or timestamp format list: ISO 8601 (`format` and
+/// `custom` unset), a preset, or a pattern typed in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FormatChoice {
+    format: Option<&'static str>,
+    custom: bool,
+    timestamp: bool,
+}
+
+impl FormatChoice {
+    /// ISO, the presets and Custom, for dates or timestamps.
+    fn all(timestamp: bool) -> Vec<FormatChoice> {
+        let presets: &[&'static str] = match timestamp {
+            true => &TIMESTAMP_PRESETS,
+            false => &DATE_PRESETS,
+        };
+        let choice = |format, custom| FormatChoice {
+            format,
+            custom,
+            timestamp,
+        };
+        std::iter::once(choice(None, false))
+            .chain(presets.iter().map(|f| choice(Some(*f), false)))
+            .chain(std::iter::once(choice(None, true)))
+            .collect()
+    }
+
+    /// The choice for a saved format, and the text of a custom one.
+    fn of(saved: Option<&str>, timestamp: bool) -> (FormatChoice, String) {
+        let all = Self::all(timestamp);
+        match saved {
+            None => (all[0], String::new()),
+            Some(f) => match all.iter().find(|c| c.format == Some(f)) {
+                Some(preset) => (*preset, String::new()),
+                None => (all[all.len() - 1], f.to_owned()),
+            },
+        }
+    }
+
+    /// The format to save: none for ISO, the preset or the typed pattern
+    /// (an error if it can't be used).
+    fn resolve(self, custom: &str) -> Result<Option<String>, String> {
+        if !self.custom {
+            return Ok(self.format.map(str::to_owned));
+        }
+        sample(custom, self.timestamp).map(|_| Some(custom.to_owned()))
+    }
+}
+
+/// 31 January 2024 (09:30:15 for timestamps) written with `format`.
+fn sample(format: &str, timestamp: bool) -> Result<String, String> {
+    use veta_core::display::DateFormats;
+    let written = match timestamp {
+        true => DateFormats::sample_timestamp(format),
+        false => DateFormats::sample_date(format),
+    };
+    written.map_err(|e| crate::i18n::errors::error_text(&e))
+}
+
+impl std::fmt::Display for FormatChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match (self.custom, self.format) {
+            (true, _) => f.write_str(&tr("ST_SETTINGS_FORMAT_CUSTOM")),
+            (false, None) => {
+                let iso = match self.timestamp {
+                    true => "2024-01-31T09:30:15",
+                    false => "2024-01-31",
+                };
+                f.write_str(&tr_with("ST_SETTINGS_FORMAT_ISO", &[("sample", &iso)]))
+            }
+            (false, Some(format)) => {
+                f.write_str(&sample(format, self.timestamp).unwrap_or_default())
             }
         }
     }
@@ -177,6 +273,10 @@ impl Draft {
             theme_size: theme.font_size,
             font_size: a.font_size.map(|s| s.to_string()).unwrap_or_default(),
             table_font_size: a.table_font_size.map(|s| s.to_string()).unwrap_or_default(),
+            date_format: FormatChoice::of(a.date_format.as_deref(), false).0,
+            date_custom: FormatChoice::of(a.date_format.as_deref(), false).1,
+            timestamp_format: FormatChoice::of(a.timestamp_format.as_deref(), true).0,
+            timestamp_custom: FormatChoice::of(a.timestamp_format.as_deref(), true).1,
             memory_placeholder: tr_with(
                 "ST_SETTINGS_MEMORY_AUTOMATIC",
                 &[(
@@ -205,6 +305,10 @@ impl Draft {
             SettingsMessage::FontSearch(search) => self.font_search = search,
             SettingsMessage::FontSize(size) => self.font_size = size,
             SettingsMessage::TableFontSize(size) => self.table_font_size = size,
+            SettingsMessage::DateFormat(choice) => self.date_format = choice,
+            SettingsMessage::DateCustom(text) => self.date_custom = text,
+            SettingsMessage::TimestampFormat(choice) => self.timestamp_format = choice,
+            SettingsMessage::TimestampCustom(text) => self.timestamp_custom = text,
             SettingsMessage::Memory(mib) => self.memory_mib = mib,
             SettingsMessage::Compression(c) => {
                 let d = &mut self.new_files.default_column;
@@ -248,6 +352,8 @@ impl Draft {
     fn apply(&self, config: &Config) -> Result<Config, String> {
         let table_font_size = parse_font_size(&self.table_font_size)?;
         let font_size = parse_font_size(&self.font_size)?;
+        let date_format = self.date_format.resolve(&self.date_custom)?;
+        let timestamp_format = self.timestamp_format.resolve(&self.timestamp_custom)?;
         // Empty: the default, half of RAM.
         let memory = match self.memory_mib.trim() {
             "" => None,
@@ -277,6 +383,8 @@ impl Draft {
         a.font_family = self.font_family.family();
         a.font_size = font_size;
         a.table_font_size = table_font_size;
+        a.date_format = date_format;
+        a.timestamp_format = timestamp_format;
         config.data.memory_budget_mib = memory;
         config.new_files = NewFiles::from_settings(&new_files);
         Ok(config)
@@ -374,6 +482,23 @@ pub fn view<'a>(
         ),
         sample(table_size),
         note(tr("ST_SETTINGS_ZOOM_NOTE")),
+        date_field(
+            tr("ST_SETTINGS_DATE_FORMAT"),
+            draft.date_format,
+            &draft.date_custom,
+            SettingsMessage::DateFormat,
+            SettingsMessage::DateCustom,
+            tokens,
+        ),
+        date_field(
+            tr("ST_SETTINGS_TIMESTAMP_FORMAT"),
+            draft.timestamp_format,
+            &draft.timestamp_custom,
+            SettingsMessage::TimestampFormat,
+            SettingsMessage::TimestampCustom,
+            tokens,
+        ),
+        note(tr("ST_SETTINGS_FORMAT_NOTE")),
         note(match themes_dir {
             Some(dir) => tr_with("ST_SETTINGS_THEMES_DIR", &[("dir", &dir.display())]),
             None => tr("ST_SETTINGS_THEMES_NO_DIR"),
@@ -510,6 +635,50 @@ fn parse_font_size(text: &str) -> Result<Option<f32>, String> {
     }
 }
 
+/// A date or timestamp format: the list, and for Custom the pattern with
+/// what it gives (or why it can't be used).
+fn date_field<'a>(
+    label: String,
+    choice: FormatChoice,
+    custom: &str,
+    on_choice: fn(FormatChoice) -> SettingsMessage,
+    on_custom: fn(String) -> SettingsMessage,
+    tokens: Tokens,
+) -> Element<'a, SettingsMessage> {
+    let list = pick_list(FormatChoice::all(choice.timestamp), Some(choice), on_choice).width(220);
+    let mut field = column![
+        row![text(label).width(160), list]
+            .spacing(12)
+            .align_y(Alignment::Center)
+    ]
+    .spacing(6);
+    if choice.custom {
+        let placeholder = match choice.timestamp {
+            true => TIMESTAMP_PRESETS[0],
+            false => DATE_PRESETS[0],
+        };
+        let result = match custom.trim() {
+            "" => text(""),
+            _ => match sample(custom, choice.timestamp) {
+                Ok(sample) => text(sample).color(tokens.muted_text),
+                Err(e) => text(e).style(iced::widget::text::danger),
+            },
+        };
+        let indent = || iced::widget::Space::new().width(160);
+        field = field.push(
+            row![
+                indent(),
+                text_input(placeholder, custom)
+                    .on_input(on_custom)
+                    .width(220),
+            ]
+            .spacing(12),
+        );
+        field = field.push(row![indent(), result].spacing(12));
+    }
+    field.into()
+}
+
 /// The font families matching the search, each drawn in its own font.
 fn font_list(draft: &Draft, tokens: Tokens) -> Element<'_, SettingsMessage> {
     let search = draft.font_search.trim().to_lowercase();
@@ -604,6 +773,38 @@ mod tests {
         draft.update(SettingsMessage::FontSize("100".into()), &config);
         draft.update(SettingsMessage::TableFontSize("".into()), &config);
         assert_eq!(draft.sample_sizes(), (None, None));
+    }
+
+    #[test]
+    fn date_formats_from_the_list_or_typed() {
+        let mut config = Config::default();
+        config.appearance.timestamp_format = Some("%H:%M %d-%m".into());
+        let theme = theme();
+        let mut draft = Draft::new(&config, &theme);
+        assert_eq!(draft.date_format, FormatChoice::all(false)[0]);
+        assert!(draft.timestamp_format.custom);
+        assert_eq!(draft.timestamp_custom, "%H:%M %d-%m");
+        assert_eq!(FormatChoice::all(false)[1].to_string(), "31/01/2024");
+
+        draft.update(
+            SettingsMessage::DateFormat(FormatChoice::all(false)[1]),
+            &config,
+        );
+        draft.update(SettingsMessage::TimestampCustom("%Q".into()), &config);
+        assert_eq!(
+            draft.update(SettingsMessage::Save, &config),
+            Outcome::Editing
+        );
+        assert!(draft.error.as_deref().unwrap().contains("%Q"));
+        draft.update(
+            SettingsMessage::TimestampFormat(FormatChoice::all(true)[0]),
+            &config,
+        );
+        let Outcome::Saved(saved) = draft.update(SettingsMessage::Save, &config) else {
+            panic!("expected save");
+        };
+        assert_eq!(saved.appearance.date_format.as_deref(), Some("%d/%m/%Y"));
+        assert_eq!(saved.appearance.timestamp_format, None);
     }
 
     #[test]

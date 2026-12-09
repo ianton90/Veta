@@ -25,6 +25,7 @@ use iced::{
 };
 use std::collections::BTreeSet;
 use std::ops::Range;
+use std::sync::RwLock;
 use std::time::{Duration, Instant};
 use veta_core::DataFrame;
 use veta_core::arrow::array::Array;
@@ -33,7 +34,7 @@ use veta_core::arrow::record_batch::{RecordBatch, RecordBatchOptions};
 
 use crate::platform::icon::{self, Icon};
 use crate::settings::theme::Tokens;
-use veta_core::display::{format_batch, has_items, type_name};
+use veta_core::display::{has_items, type_name};
 use veta_fmt::is_numeric;
 
 mod draw;
@@ -51,6 +52,29 @@ pub use items::SelectedItem;
 use items::*;
 pub use load::*;
 use text_cache::TextCache;
+
+/// How the table shows dates and timestamps (Settings), for every grid.
+static DATE_FORMATS: RwLock<veta_core::display::DateFormats> =
+    RwLock::new(veta_core::display::DateFormats {
+        date: None,
+        timestamp: None,
+    });
+
+/// Sets how every table shows dates and timestamps; whether that changed
+/// (then refresh the grids).
+pub fn set_date_formats(formats: veta_core::display::DateFormats) -> bool {
+    let mut current = DATE_FORMATS.write().unwrap_or_else(|e| e.into_inner());
+    let changed = *current != formats;
+    *current = formats;
+    changed
+}
+
+fn date_formats() -> veta_core::display::DateFormats {
+    DATE_FORMATS
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
 
 const SCROLLBAR: f32 = 12.0;
 const MIN_THUMB: f32 = 24.0;

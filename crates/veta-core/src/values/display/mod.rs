@@ -9,11 +9,72 @@ use arrow::util::display::{ArrayFormatter, FormatOptions};
 
 use crate::error::Result;
 
+/// How dates and timestamps are written: chrono `strftime` patterns
+/// (`%d/%m/%Y`); `None` keeps ISO 8601. Check a pattern with
+/// [`DateFormats::sample_date`] or [`DateFormats::sample_timestamp`] first.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct DateFormats {
+    pub date: Option<String>,
+    pub timestamp: Option<String>,
+}
+
+impl DateFormats {
+    /// 31 January 2024 written with `format`, or an error if it can't be.
+    pub fn sample_date(format: &str) -> Result<String> {
+        let formats = DateFormats {
+            date: Some(format.to_owned()),
+            timestamp: None,
+        };
+        let day = arrow::array::Date32Array::from(vec![19753]);
+        sample(&day, &formats, format)
+    }
+
+    /// 31 January 2024, 09:30:15, written with `format`, or an error.
+    pub fn sample_timestamp(format: &str) -> Result<String> {
+        let formats = DateFormats {
+            date: None,
+            timestamp: Some(format.to_owned()),
+        };
+        let moment = arrow::array::TimestampSecondArray::from(vec![1_706_693_415]);
+        sample(&moment, &formats, format)
+    }
+
+    fn options(&self) -> FormatOptions<'_> {
+        let timestamp = self.timestamp.as_deref();
+        FormatOptions::default()
+            .with_null("null")
+            .with_date_format(self.date.as_deref())
+            .with_datetime_format(timestamp)
+            .with_timestamp_format(timestamp)
+            .with_timestamp_tz_format(timestamp)
+    }
+}
+
+/// The one value of `array` written with `formats`; `format` names the
+/// pattern in the error.
+fn sample(array: &dyn Array, formats: &DateFormats, format: &str) -> Result<String> {
+    let invalid = || crate::error::invalid!(DateFormatInvalid, format = format);
+    if format.trim().is_empty() {
+        return Err(invalid());
+    }
+    let options = formats.options();
+    let formatter = ArrayFormatter::try_new(array, &options).map_err(|_| invalid())?;
+    formatter.value(0).try_to_string().map_err(|_| invalid())
+}
+
 /// Formats every cell of `batch` as text, row-major: `result[row][column]`.
 /// Nulls become `None`.
 pub fn format_batch(batch: &RecordBatch) -> Result<Vec<Vec<Option<String>>>> {
+    format_batch_with(batch, &DateFormats::default())
+}
+
+/// [`format_batch`] with dates and timestamps written as `formats` says.
+pub fn format_batch_with(
+    batch: &RecordBatch,
+    formats: &DateFormats,
+) -> Result<Vec<Vec<Option<String>>>> {
     // Nulls inside nested values are written out.
-    let options = FormatOptions::default().with_null("null");
+    let options = formats.options();
     let formatters = batch
         .columns()
         .iter()

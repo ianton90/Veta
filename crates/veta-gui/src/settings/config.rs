@@ -97,6 +97,10 @@ pub struct Appearance {
     pub zoom: u16,
     /// Language of the app, by locale (`es-ES`); `None` follows the system.
     pub language: Option<String>,
+    /// How the table shows dates (`%d/%m/%Y`); `None` is ISO 8601.
+    pub date_format: Option<String>,
+    /// How the table shows timestamps; `None` is ISO 8601.
+    pub timestamp_format: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -150,6 +154,8 @@ impl Default for Appearance {
             table_font_size: None,
             zoom: 100,
             language: None,
+            date_format: None,
+            timestamp_format: None,
         }
     }
 }
@@ -160,6 +166,23 @@ impl Config {
         self.data
             .memory_budget_mib
             .map(|mib| usize::try_from(mib.saturating_mul(MIB)).unwrap_or(usize::MAX))
+    }
+
+    /// How the table shows dates and timestamps; formats that can't be
+    /// used (edited by hand) are left out.
+    pub fn date_formats(&self) -> veta_core::display::DateFormats {
+        use veta_core::display::DateFormats;
+        let a = &self.appearance;
+        DateFormats {
+            date: a
+                .date_format
+                .clone()
+                .filter(|f| DateFormats::sample_date(f).is_ok()),
+            timestamp: a
+                .timestamp_format
+                .clone()
+                .filter(|f| DateFormats::sample_timestamp(f).is_ok()),
+        }
     }
 
     /// Makes the memory budget the one Veta uses.
