@@ -60,6 +60,9 @@ pub(crate) enum Message {
     /// Tab (or Shift+Tab, `true`) no widget used: focus the next (previous)
     /// control, within the dialog if one is open.
     Tab(bool),
+    /// A keyboard shortcut (Ctrl+…, F1): its action, unless a dialog is
+    /// open or a cell is being typed in (see `App::shortcut`).
+    Key(Action),
     EditInput(String),
     CommitEdit,
     Menu(MenuItem),
@@ -209,6 +212,7 @@ impl Message {
             | M::CloseDialog
             | M::Escape
             | M::Tab(_)
+            | M::Key(_)
             | M::RowsRead(..)
             | M::SideTab(_)
             | M::SystemMode(_) => Area::App,

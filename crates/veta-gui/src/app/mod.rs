@@ -317,8 +317,17 @@ impl App {
         }
     }
 
-    /// Focuses the next (or, `back`, previous) control that takes the
-    /// keyboard: inside the open dialog, else anywhere in the window.
+    /// A keyboard shortcut's action. Shortcuts act on the document, so not
+    /// behind an open dialog; nor undo and redo while a cell is being typed
+    /// in (its text field has none of its own, and the edit would be lost).
+    fn shortcut(&mut self, action: Action) -> Task<Message> {
+        let typing = self.edit.is_some() && matches!(action, Action::Undo | Action::Redo);
+        if self.dialog.is_some() || typing {
+            return Task::none();
+        }
+        self.handle(Message::Action(action))
+    }
+
     fn subscription(&self) -> Subscription<Message> {
         let events = event::listen_with(|event, status, _window| match event {
             iced::Event::Window(window::Event::FileDropped(path)) => {
@@ -340,7 +349,7 @@ impl App {
                 modifiers,
                 ..
             }) if modifiers.is_empty() && Action::for_named_key(named).is_some() => {
-                Action::for_named_key(named).map(Message::Action)
+                Action::for_named_key(named).map(Message::Key)
             }
             iced::Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, .. })
                 if modifiers.command() =>
@@ -353,7 +362,7 @@ impl App {
                         None
                     }
                     keyboard::Key::Character(c) => {
-                        Action::for_key(c, modifiers.shift()).map(Message::Action)
+                        Action::for_key(c, modifiers.shift()).map(Message::Key)
                     }
                     _ => None,
                 }
@@ -539,6 +548,7 @@ impl App {
             },
             Message::SideTab(side) => self.side_tab = side,
             Message::Tab(back) => return self.move_focus(back),
+            Message::Key(action) => return self.shortcut(action),
             Message::Escape => {
                 // Close the innermost thing that is open.
                 if self.menu.take().is_some() {
