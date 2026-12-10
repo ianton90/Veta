@@ -187,7 +187,7 @@ impl Chunks {
         ChunkSpan {
             row_group: g.row_group,
             offset_in_group: offset,
-            start: g.start + offset,
+            start: g.start.saturating_add(offset),
             len: CHUNK_ROWS.min(g.rows - offset),
         }
     }
@@ -613,7 +613,7 @@ impl DataSource for PagedSource {
         for (index, span) in self.chunks.covering(range.clone()) {
             let batch = self.chunk(index)?;
             let from = range.start.max(span.start) - span.start;
-            let to = range.end.min(span.start + span.len) - span.start;
+            let to = range.end.min(span.start.saturating_add(span.len)) - span.start;
             parts.push(batch.slice(from, to - from));
         }
         Ok(concat_batches(&self.schema, &parts)?)
@@ -635,7 +635,7 @@ impl DataSource for PagedSource {
         let schema = Arc::new(self.schema.project(&columns)?);
         let mut parts = Vec::new();
         for group in &self.chunks.groups {
-            let rows = group.start..group.start + group.rows;
+            let rows = group.start..group.start.saturating_add(group.rows);
             let mine: Vec<Range<usize>> = runs
                 .iter()
                 .map(|r| r.start.max(rows.start)..r.end.min(rows.end))
@@ -686,7 +686,7 @@ impl DataSource for PagedSource {
                 None => self.load_chunk_columns(index, Some(&columns))?,
             };
             let from = range.start.max(span.start) - span.start;
-            let to = range.end.min(span.start + span.len) - span.start;
+            let to = range.end.min(span.start.saturating_add(span.len)) - span.start;
             parts.push(batch.slice(from, to - from));
         }
         Ok(concat_batches(&schema, &parts)?)

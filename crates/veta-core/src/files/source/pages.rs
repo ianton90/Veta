@@ -24,11 +24,12 @@ use crate::expr::{ColumnStats, Groups};
 /// or they are none). Columns without a page index count by row group.
 pub(super) fn groups(metadata: &ParquetMetaData, schema: &SchemaRef, names: &[String]) -> Groups {
     let row_groups = metadata.row_groups();
-    let mut start = 0;
+    let mut start = 0usize;
     let group_rows: Vec<Range<usize>> = row_groups
         .iter()
         .map(|g| {
-            let end = start + usize::try_from(g.num_rows()).unwrap_or(0);
+            // Saturating, as the rest of the paged source (#280).
+            let end = start.saturating_add(usize::try_from(g.num_rows()).unwrap_or(0));
             let rows = start..end;
             start = end;
             rows
@@ -106,17 +107,18 @@ fn pages(
     {
         return None;
     }
-    let mut start = 0;
+    // No page ranges when the counts don't add up (#280).
+    let mut start = 0usize;
     let ranges: Vec<Range<usize>> = counts
         .values()
         .iter()
         .map(|&c| {
-            let end = start + usize::try_from(c).unwrap_or(0);
+            let end = start.checked_add(usize::try_from(c).ok()?)?;
             let range = start..end;
             start = end;
-            range
+            Some(range)
         })
-        .collect();
+        .collect::<Option<_>>()?;
     (start == rows).then_some((ranges, stats))
 }
 
@@ -178,8 +180,9 @@ impl PagedSource {
             selectors.push(RowSelector::select(run.len()));
             at = run.end;
         }
-        if at < group.start + group.rows {
-            selectors.push(RowSelector::skip(group.start + group.rows - at));
+        let end = group.start.saturating_add(group.rows);
+        if at < end {
+            selectors.push(RowSelector::skip(end - at));
         }
         let descr = self.metadata.metadata().file_metadata().schema_descr();
         let mask = ProjectionMask::roots(descr, columns.iter().copied());
