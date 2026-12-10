@@ -252,6 +252,11 @@ fn split_merge_nested_shift() {
         let up = df.shift_all(-3).unwrap();
         assert_eq!(ints(&up, "id")[8..], [Some(11), None, None, None]);
         assert_eq!(texts(&up, "name")[0], Some("Name 3".into()));
+        // Past the row count every value moves out (#278).
+        for rows in [i64::MIN, i64::MAX] {
+            let out = df.shift_all(rows).unwrap();
+            assert!(ints(&out, "id").iter().all(Option::is_none));
+        }
     }
 }
 

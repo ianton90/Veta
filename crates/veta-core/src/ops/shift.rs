@@ -68,8 +68,10 @@ impl Step for Shift {
     fn derive(&self, input: &Arc<Node>, rows: Range<usize>) -> Result<Vec<ArrayRef>> {
         let mut shifted = self.columns.positions(input.schema())?;
         shifted.sort_unstable();
-        let total = input.rows()? as i64;
-        let (start, end) = (rows.start as i64 - self.rows, rows.end as i64 - self.rows);
+        let total = i64::try_from(input.rows()?).unwrap_or(i64::MAX);
+        // Past the row count every value has moved out (#278).
+        let by = self.rows.clamp(-total, total);
+        let (start, end) = (rows.start as i64 - by, rows.end as i64 - by);
         let (from, to) = (start.clamp(0, total), end.clamp(0, total));
         let batch = input.read(from as usize..to as usize, &shifted)?;
         let (before, after) = ((from - start) as usize, (end - to) as usize);
