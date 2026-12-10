@@ -1,9 +1,12 @@
 //! Tests for `files::source`.
 
 use super::*;
+use crate::error::Error;
 use arrow::array::{Array, Int64Array};
 use arrow::datatypes::{DataType, Field};
+use parquet::arrow::arrow_reader::ArrowReaderMetadata;
 use parquet::arrow::arrow_reader::ArrowReaderOptions;
+use std::fs::File;
 use veta_testkit::{TempDir, fixtures};
 
 fn ids(batch: &RecordBatch) -> Vec<i64> {

@@ -12,7 +12,8 @@ use parquet::arrow::arrow_reader::{ParquetRecordBatchReaderBuilder, RowSelection
 use parquet::file::metadata::page_index::PageIndexProvider;
 use parquet::file::metadata::{ParquetMetaData, RowGroupMetaData};
 
-use super::{CHUNK_ROWS, GroupSpan, PagedSource};
+use super::CHUNK_ROWS;
+use super::paged::{GroupSpan, PagedSource};
 use crate::error::Result;
 use crate::expr::{ColumnStats, Groups};
 

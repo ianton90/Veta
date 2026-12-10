@@ -107,11 +107,12 @@ veta-core/src/
   transforms/            kernels the operations call: cast/, sort/ (in
                          memory, and buckets.rs for input not in memory),
                          fill, text, split (and merge), nested/
-  stats/                 column statistics (summary.rs); aggregate.rs
+  stats/                 column statistics (summary/); aggregate.rs
                          (DataFrame statistics), numbers.rs (the numbers
                          quantiles are taken from, on disk when many)
   files/                 parquet.rs (footer: metadata, writer settings,
-                         layout; writing), source/ (in memory / paged;
+                         layout; writing), source/ (the DataSource trait;
+                         memory.rs, paged.rs: read in chunks on demand;
                          pages.rs: statistics by page, reading some rows),
                          temp.rs (temporary files, private temp folder),
                          writer/ (parallel Parquet writer), replace.rs
@@ -166,7 +167,10 @@ veta-gui/src/
   dialogs/               one file per dialog (shortcuts.rs lists the
                          keyboard shortcuts); mod.rs has the shared
                          widgets and the StepDialog trait
-  settings/              Settings dialog, config.toml, themes
+  settings/              Settings: mod.rs (the draft being edited),
+                         choices.rs (fonts, date formats, languages),
+                         view.rs (Settings and About dialogs),
+                         config.toml (config.rs), themes (theme.rs)
   platform/              native file dialogs, single instance, system
                          language, icon font
   ribbon/                the ribbon: mod.rs (Actions, tabs, what is
