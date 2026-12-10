@@ -13,6 +13,7 @@
 mod cells;
 mod column;
 mod columns;
+mod edits;
 mod history;
 mod rows;
 mod stats;

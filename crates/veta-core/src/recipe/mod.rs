@@ -58,6 +58,18 @@ pub struct Recipe {
     pub steps: Vec<Op>,
 }
 
+/// `df` with `steps` added in order; the first that fails stops it, naming
+/// the step (from 1).
+pub fn apply_steps(df: &DataFrame, steps: &[Op]) -> Result<DataFrame> {
+    let mut df = df.clone();
+    for (i, op) in steps.iter().enumerate() {
+        df = op
+            .apply(&df)
+            .map_err(|e| invalid!(RecipeStep, step = i + 1; cause = e))?;
+    }
+    Ok(df)
+}
+
 impl Recipe {
     /// A recipe of `steps`.
     pub fn new(name: &str, steps: Vec<Op>) -> Self {
@@ -92,13 +104,7 @@ impl Recipe {
     /// `df` with the steps added in order; the first that fails stops it,
     /// naming the step (from 1).
     pub fn apply(&self, df: &DataFrame) -> Result<DataFrame> {
-        let mut df = df.clone();
-        for (i, op) in self.steps.iter().enumerate() {
-            df = op
-                .apply(&df)
-                .map_err(|e| invalid!(RecipeStep, step = i + 1; cause = e))?;
-        }
-        Ok(df)
+        apply_steps(df, &self.steps)
     }
 
     pub fn to_json(&self) -> Result<String> {

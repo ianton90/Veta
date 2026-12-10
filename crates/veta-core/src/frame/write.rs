@@ -4,11 +4,11 @@
 use std::path::Path;
 
 use super::DataFrame;
-use crate::error::Result;
+use crate::error::{Result, invalid};
 use crate::files::convert::{CsvExportOptions, ExportFormat, ImportReport, write_export};
 use crate::files::parquet::write_batches;
 use crate::files::replace::Replacement;
-use crate::model::{FileInfo, FileMetadata, WriterSettings};
+use crate::model::{FileInfo, FileMetadata, KeyValue, WriterSettings};
 use crate::ops::{SetMetadata, SetWriterSettings};
 use crate::plan::Task;
 
@@ -36,14 +36,25 @@ impl DataFrame {
         self.node.file.report.clone()
     }
 
-    /// With this metadata, for the Parquet files it writes (a step).
+    /// With this metadata, for the Parquet files it writes (a step). Keys
+    /// must not be empty or given twice, and the columns must exist.
     pub fn set_metadata(&self, metadata: FileMetadata) -> Result<Self> {
+        check_keys(&metadata.key_value)?;
+        for (column, entries) in &metadata.columns {
+            if self.schema_ref().field_with_name(column).is_err() {
+                return Err(invalid!(ColumnNotFound, column = column));
+            }
+            check_keys(entries)?;
+        }
         self.then(SetMetadata(metadata))
     }
 
     /// With these writer settings, those [`Self::writer_settings`] gives
-    /// (a step).
+    /// (a step). Row groups must hold at least one row.
     pub fn set_writer_settings(&self, settings: WriterSettings) -> Result<Self> {
+        if settings.max_row_group_rows == 0 {
+            return Err(invalid!(RowGroupSize));
+        }
         self.then(SetWriterSettings(settings))
     }
 
@@ -98,4 +109,17 @@ impl DataFrame {
         write_export(&self.node, file, &format, &mut report)?;
         replacement.commit()
     }
+}
+
+/// Keys that are not empty, each once.
+fn check_keys(entries: &[KeyValue]) -> Result<()> {
+    for (i, kv) in entries.iter().enumerate() {
+        if kv.key.trim().is_empty() {
+            return Err(invalid!(MetadataKeyEmpty));
+        }
+        if entries[..i].iter().any(|other| other.key == kv.key) {
+            return Err(invalid!(MetadataKeyTwice, key = kv.key));
+        }
+    }
+    Ok(())
 }

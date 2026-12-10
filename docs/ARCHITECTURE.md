@@ -60,7 +60,8 @@ veta-core/src/
                          write.rs (Parquet, CSV, JSON), history.rs (undo,
                          redo), steps.rs (list as Ops, edit, move,
                          remove steps), cells.rs (set), value.rs
-                         (values for set)
+                         (values for set), edits.rs (cells from text:
+                         paste, values inside structs, lists and maps)
   recipe/                Op (each step as its DataFrame method and
                          settings: step lists, recipes), Recipe (JSON
                          version 2), text.rs (types, columns, rows,

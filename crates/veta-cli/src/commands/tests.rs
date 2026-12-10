@@ -408,6 +408,7 @@ fn meta_commands() {
         "unit = m\n"
     );
     assert!(run_args(&["veta", "meta", "list", f, "-c", "missing"]).is_err());
+    assert!(run_args(&["veta", "meta", "set", f, " ", "x"]).is_err());
     assert!(
         !run_args(&["veta", "meta", "list", f])
             .unwrap()
@@ -423,6 +424,7 @@ fn writer_settings_command() {
     let f = file.to_str().unwrap();
     let shown = run_args(&["veta", "writer-settings", f]).unwrap();
     assert!(shown.contains("300 rows per row group"), "{shown}");
+    assert!(run_args(&["veta", "writer-settings", f, "--row-group-rows", "0"]).is_err());
 
     run_args(&[
         "veta",
