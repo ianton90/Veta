@@ -371,7 +371,8 @@ impl Function for Rolling {
     fn eval(&self, args: &[ArrayRef], at: &Eval) -> Result<ArrayRef> {
         let x = &args[0];
         let w = self.window;
-        let mut values = Vec::with_capacity(w);
+        // A window past the rows read only gives nulls.
+        let mut values = Vec::with_capacity(w.min(x.len()));
         let result: ArrayRef = match self.data_type(&[x.data_type().clone()])? {
             DataType::Int64 => {
                 let x = whole(x)?;
@@ -395,7 +396,7 @@ impl Function for Rolling {
             _ => {
                 let x = decimals(x)?;
                 let mut out = Vec::with_capacity(x.len());
-                let mut values = Vec::with_capacity(w);
+                let mut values = Vec::with_capacity(w.min(x.len()));
                 for i in 0..x.len() {
                     out.push(match i + 1 >= w {
                         true => {

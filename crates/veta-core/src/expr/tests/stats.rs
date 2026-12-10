@@ -168,6 +168,8 @@ fn running() {
     );
     // Rows before a full window are not failures.
     assert!(eval_with(rolling_mean(col("b"), 2), Invalid::Fail).is_ok());
+    // A window past every row gives nulls, without room for it (#277).
+    assert_eq!(ints(rolling_sum(col("b"), usize::MAX)), [None; 4]);
     assert_eq!(
         code(planned(rolling_max(col("b"), 0))),
         ErrorCode::FormulaTooSmall
