@@ -108,6 +108,6 @@ its tag, and the tag to a commit on one of these branches.
   Veta for it; Finder sends files as Apple Events, which Veta doesn't read
   yet (#84).
 - **Flatpak**: the only Linux store package planned, for Flathub
-  (decision 113, #242); not built yet.
+  (decision 34, #242); not built yet.
 - **Icon**: edit `packaging/icons/veta.svg`, then run
   `packaging/icons/render.sh` and commit the outputs.

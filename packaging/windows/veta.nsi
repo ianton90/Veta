@@ -2,7 +2,7 @@
 ;   makensis -DVERSION=0.1.0 -DBUILD=52 -DSRC=<dir with exes> -DOUT=<setup.exe> veta.nsi
 ; Installs for everyone into Program Files (asks for administrator rights),
 ; or just for the current user into %LOCALAPPDATA%\Programs\Veta
-; (decision 112). Command line: /AllUsers or /CurrentUser, /S (silent),
+; (decision 34). Command line: /AllUsers or /CurrentUser, /S (silent),
 ; /D=<folder> (last).
 
 Unicode true

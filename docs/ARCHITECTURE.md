@@ -315,7 +315,7 @@ changed to fail on such values instead, in the same change (decision 102).
 - Translation is the front end's job (decision 53): `veta-core` speaks
   plain English, codes and enums, and another app using it brings its own
   translations.
-- `veta_gui::i18n::Translations` is a single shared object (decision 51):
+- `veta_gui::i18n::Translations` is a single shared object (decision 53):
   a map tag → language → text, read from `veta-gui/translations/` (built
   into the binary) at start-up and whenever the language changes. Code
   shows text with `tr("ST_…")`, or `tr_with("ST_…", &[("n", &3)])` for
@@ -496,7 +496,7 @@ script (#196): the design agreed in #197, the methods reviewed in #198.
   gives an `Expr` that keeps its text, and `Expr::to_formula` writes any
   expression back (recipes and the GUI's formula box hold this text).
   Columns go in brackets, `]]` standing for `]` (`expr::column_ref` writes
-  one, decision 119); `expr::syntax_tree` gives the parsed text for front
+  one, decision 95); `expr::syntax_tree` gives the parsed text for front
   ends that read a formula back (the GUI's filter dialog).
 
 ```rust
