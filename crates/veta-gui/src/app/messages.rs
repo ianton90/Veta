@@ -13,6 +13,7 @@ pub(crate) enum Area {
     Editing,
     FileSettings,
     Filter,
+    Grid,
     Menus,
     Recipes,
     Rows,
@@ -187,6 +188,7 @@ impl Message {
             | M::RecipeChoice(..) => Area::Recipes,
             M::Writer(..) | M::Metadata(..) => Area::FileSettings,
             M::ClearFilter => Area::Filter,
+            M::Grid(..) | M::RowsRead(..) => Area::Grid,
             M::Menu(..) | M::CloseMenu => Area::Menus,
             M::Rows(..) => Area::Rows,
             M::OpenSummary | M::StatsProgress(..) | M::StatsDone(..) => Area::Stats,
@@ -205,7 +207,6 @@ impl Message {
             | M::Ribbon(_)
             | M::WindowResized(_)
             | M::Frame(_)
-            | M::Grid(..)
             | M::DismissError(_)
             | M::Settings(_)
             | M::LanguageChanged(_)
@@ -213,7 +214,6 @@ impl Message {
             | M::Escape
             | M::Tab(_)
             | M::Key(_)
-            | M::RowsRead(..)
             | M::SideTab(_)
             | M::SystemMode(_) => Area::App,
         }

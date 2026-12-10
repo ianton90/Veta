@@ -133,11 +133,13 @@ veta-gui/src/
     state.rs             App and the types it holds (Tab, Dialog, Edit, …)
     messages.rs          Message
     actions.rs           the ribbon Action dispatcher; panes, theme
-    view.rs              the window
+    view.rs              the window: the document, ribbon context,
+                         context menu, dialog cards, saving overlay
     focus.rs             Tab and Shift+Tab between controls, scrolled
                          into sight
     documents.rs editing.rs clipboard.rs rows.rs columns.rs steps.rs
-    filter.rs stats.rs menus.rs
+    filter.rs stats.rs menus.rs table.rs (grid events) transfers.rs
+    recipes.rs file_settings.rs
                          one file per area: its message handlers, then its
                          ribbon actions, then its helpers
     tests/               App tests by area

@@ -1,7 +1,7 @@
 //! Drawing the window.
 
 use super::*;
-use iced::widget::column;
+use iced::widget::{column, text_input};
 
 /// What the computing overlay says is running.
 pub(crate) fn computing_label(doc: &Document, c: &Computing) -> String {
@@ -34,123 +34,17 @@ impl App {
         let (font, size) = self.interface_font();
         crate::fonts::set(font, size);
         let ui = self.ui();
-        let main: Element<'_, Message> = match self.active_document() {
-            Some((tab, doc)) => {
-                let id = tab.id;
-                let edit = self.edit.as_ref().filter(|e| e.document == id);
-                let editor = edit.filter(|e| {
-                    let selected = tab
-                        .grid
-                        .selected()
-                        .map(|(r, c)| (r, doc.schema().fields().get(c).map(|f| f.name().clone())));
-                    let (row, column) = e.cell();
-                    selected == Some((row, Some(column.to_owned())))
-                });
-                let covers_label = editor.is_some_and(Edit::is_key);
-                // Refused input: the editor turns red and fades back.
-                let flash = self.flash.map_or(0.0, |(_, level)| level);
-                let editor = editor.map(|e| {
-                    crate::fonts::text_input("", &e.text)
-                        .id(EDITOR_ID)
-                        .on_input(Message::EditInput)
-                        .on_submit(Message::CommitEdit)
-                        .size(ui.size - 1.0)
-                        .padding([1, 5])
-                        .style(move |theme: &Theme, status| {
-                            let mut style = iced::widget::text_input::default(theme, status);
-                            if flash > 0.0
-                                && let iced::Background::Color(base) = style.background
-                            {
-                                let red = theme.palette().danger;
-                                let k = 0.5 * flash;
-                                let mix = |a: f32, b: f32| a + (b - a) * k;
-                                style.background = iced::Background::Color(Color {
-                                    r: mix(base.r, red.r),
-                                    g: mix(base.g, red.g),
-                                    b: mix(base.b, red.b),
-                                    a: base.a,
-                                });
-                                style.border.color = red;
-                            }
-                            style
-                        })
-                        .into()
-                });
-                let grid = grid::grid(&tab.grid, ui.tokens, move |e| Message::Grid(id, e))
-                    .editor(editor)
-                    .editor_covers_label(covers_label);
-                let grid: Element<'_, Message> =
-                    match self.computing.as_ref().filter(|c| c.document == id) {
-                        // Not opaque: the table can still be scrolled and
-                        // read; edits are refused until the step is done.
-                        Some(c) => stack![
-                            grid,
-                            panes::computing(computing_label(doc, c), c.progress, ui)
-                        ]
-                        .into(),
-                        None => grid.into(),
-                    };
-                let mut grid_column = column![
-                    panes::formula_bar(tab, doc, edit, ui),
-                    divider(ui.tokens, false),
-                ];
-                if let Some(bar) = panes::filter_bar(tab, doc, ui) {
-                    grid_column = grid_column.push(bar);
-                }
-                let grid =
-                    grid_column.push(container(grid).width(Length::Fill).height(Length::Fill));
-                if self.show_side_pane {
-                    row![
-                        grid,
-                        divider(ui.tokens, true),
-                        panes::side_pane(tab, doc, self.side_tab, self.stats_view(id, false), ui)
-                    ]
-                    .into()
-                } else {
-                    grid.into()
-                }
-            }
+        let main = match self.active_document() {
+            Some((tab, doc)) => self.document_view(tab, doc, ui),
             None => panes::empty_state(!self.opening.is_empty(), &self.config.recent_files, ui),
         };
-
-        let column = self.active_document().and_then(|(tab, doc)| {
-            let c = tab.grid.selected_columns()?.start;
-            doc.schema().fields().get(c).map(|f| f.data_type().clone())
-        });
-        let context = ribbon::Context {
-            has_document: self.active.is_some(),
-            has_selection: self.active.and_then(|id| self.selected_rows(id)).is_some(),
-            editable: self.active.is_some_and(|id| self.editable(id)),
-            has_rows: self
-                .active_document()
-                .is_some_and(|(_, doc)| doc.num_rows() > 0),
-            column: match column {
-                None => ribbon::ColumnKind::None,
-                Some(data_type) => {
-                    use veta_core::arrow::datatypes::DataType;
-                    use veta_core::values::node::NodeKind;
-                    match NodeKind::of(&data_type) {
-                        NodeKind::Struct => ribbon::ColumnKind::Struct {
-                            nested_structs: matches!(&data_type, DataType::Struct(fields)
-                                if fields.iter().any(|f| matches!(f.data_type(), DataType::Struct(_)))),
-                        },
-                        NodeKind::List | NodeKind::Map => ribbon::ColumnKind::List,
-                        NodeKind::Value => ribbon::ColumnKind::Plain,
-                    }
-                }
-            },
-            filter_active: self
-                .active_document()
-                .is_some_and(|(tab, doc)| tab.grid.filter_counts(doc).is_some()),
-            can_undo: self.active_document().is_some_and(|(_, d)| d.can_undo()),
-            can_redo: self.active_document().is_some_and(|(_, d)| d.can_redo()),
-            details_visible: self.show_side_pane,
-            mode: self.config.appearance.mode,
-            tokens: ui.tokens,
-            text_size: ui.size,
-        };
         let window = column![
-            ribbon::view(&self.ribbon, context, Message::Ribbon, Message::Action),
+            ribbon::view(
+                &self.ribbon,
+                self.ribbon_context(ui),
+                Message::Ribbon,
+                Message::Action
+            ),
             divider(ui.tokens, false),
             panes::errors(&self.errors, ui),
             container(main).height(Length::Fill),
@@ -178,84 +72,176 @@ impl App {
                 ui
             ),
         ];
-
         if self.saving.is_some() {
-            let t = ui.tokens;
-            return stack![
-                window,
-                opaque(
-                    center(
-                        container(crate::fonts::text(tr("ST_MSG_SAVING")).size(ui.heading()))
-                            .padding(24)
-                            .style(move |_theme: &Theme| {
-                                container::Style::default()
-                                    .background(t.background)
-                                    .color(t.text)
-                                    .border(iced::Border {
-                                        color: t.border,
-                                        width: 1.0,
-                                        radius: 8.0.into(),
-                                    })
-                            })
-                    )
-                    .style(|_theme: &Theme| {
-                        container::Style::default()
-                            .background(Color::from_rgba(0.0, 0.0, 0.0, 0.25))
-                    })
-                ),
-            ]
-            .into();
+            return saving_overlay(window.into(), ui);
         }
         if let Some(menu) = &self.menu {
-            let rows = self.selected_rows(menu.document).map_or(1, |r| r.len());
-            let columns = self.selected_columns(menu.document).map_or(1, |c| c.len());
-            let column = match menu.target {
-                MenuTarget::Column(c) => Some(c),
-                MenuTarget::Cell => self
-                    .tab(menu.document)
-                    .and_then(|t| t.grid.selected())
-                    .map(|(_, c)| c),
-                _ => None,
-            };
-            let column_type = column.and_then(|c| {
-                self.workbook
-                    .get(menu.document)
-                    .and_then(|d| d.schema().fields().get(c).map(|f| f.data_type().clone()))
-            });
-            let line = self
-                .tab(menu.document)
-                .and_then(|t| t.grid.selected_item())
-                .and_then(|i| i.kind);
-            let sections =
-                panes::menu_sections(menu.target, rows, columns, column_type.as_ref(), line);
-            // Opens up or to the left where it wouldn't fit below or right.
-            let height = panes::menu_height(&sections, ui);
-            // The menu's corner where it was clicked, its shadow around it.
-            let raise = dialogs::RAISE;
-            let mut position = menu.position - iced::Vector::new(raise, raise);
-            if position.y + height > self.window_size.height {
-                position.y = (self.window_size.height - height).max(0.0);
-            }
-            if position.x + panes::MENU_WIDTH > self.window_size.width {
-                position.x = (position.x - panes::MENU_WIDTH).max(0.0);
-            }
-            return stack![
-                window,
-                mouse_area(
-                    container(iced::widget::Space::new())
-                        .width(Length::Fill)
-                        .height(Length::Fill)
-                )
-                .on_press(Message::CloseMenu)
-                .on_right_press(Message::CloseMenu),
-                pin(panes::context_menu(sections, ui)).position(position),
-            ]
-            .into();
+            return self.context_menu(window.into(), menu, ui);
         }
         let Some(dialog) = &self.dialog else {
             return window.into();
         };
-        let card = match dialog {
+        stack![
+            window,
+            opaque(
+                mouse_area(
+                    center(opaque(self.dialog_card(dialog, ui)))
+                        .id(DIALOG_ID)
+                        .style(|_theme: &Theme| {
+                            container::Style::default()
+                                .background(Color::from_rgba(0.0, 0.0, 0.0, 0.35))
+                        })
+                )
+                .on_press(Message::CloseDialog)
+            )
+        ]
+        .into()
+    }
+
+    /// The active document: formula and filter bars, the table (with the
+    /// cell editor, and the computing overlay over it) and the side pane.
+    fn document_view<'a>(
+        &'a self,
+        tab: &'a Tab,
+        doc: &'a Document,
+        ui: Ui,
+    ) -> Element<'a, Message> {
+        let id = tab.id;
+        let edit = self.edit.as_ref().filter(|e| e.document == id);
+        let editor = edit.filter(|e| {
+            let selected = tab
+                .grid
+                .selected()
+                .map(|(r, c)| (r, doc.schema().fields().get(c).map(|f| f.name().clone())));
+            let (row, column) = e.cell();
+            selected == Some((row, Some(column.to_owned())))
+        });
+        let covers_label = editor.is_some_and(Edit::is_key);
+        // Refused input: the editor turns red and fades back.
+        let flash = self.flash.map_or(0.0, |(_, level)| level);
+        let editor = editor.map(|e| {
+            crate::fonts::text_input("", &e.text)
+                .id(EDITOR_ID)
+                .on_input(Message::EditInput)
+                .on_submit(Message::CommitEdit)
+                .size(ui.size - 1.0)
+                .padding([1, 5])
+                .style(move |theme: &Theme, status| flashed(theme, status, flash))
+                .into()
+        });
+        let grid = grid::grid(&tab.grid, ui.tokens, move |e| Message::Grid(id, e))
+            .editor(editor)
+            .editor_covers_label(covers_label);
+        let grid: Element<'_, Message> = match self.computing.as_ref().filter(|c| c.document == id)
+        {
+            // Not opaque: the table can still be scrolled and read; edits
+            // are refused until the step is done.
+            Some(c) => stack![
+                grid,
+                panes::computing(computing_label(doc, c), c.progress, ui)
+            ]
+            .into(),
+            None => grid.into(),
+        };
+        let mut grid_column = column![
+            panes::formula_bar(tab, doc, edit, ui),
+            divider(ui.tokens, false),
+        ];
+        if let Some(bar) = panes::filter_bar(tab, doc, ui) {
+            grid_column = grid_column.push(bar);
+        }
+        let grid = grid_column.push(container(grid).width(Length::Fill).height(Length::Fill));
+        if !self.show_side_pane {
+            return grid.into();
+        }
+        row![
+            grid,
+            divider(ui.tokens, true),
+            panes::side_pane(tab, doc, self.side_tab, self.stats_view(id, false), ui)
+        ]
+        .into()
+    }
+
+    /// What the ribbon enables: the document, the selection, its column.
+    fn ribbon_context(&self, ui: Ui) -> ribbon::Context {
+        let active = self.active_document();
+        let column = active.and_then(|(tab, doc)| {
+            let c = tab.grid.selected_columns()?.start;
+            doc.schema().fields().get(c).map(|f| f.data_type().clone())
+        });
+        ribbon::Context {
+            has_document: self.active.is_some(),
+            has_selection: self.active.and_then(|id| self.selected_rows(id)).is_some(),
+            editable: self.active.is_some_and(|id| self.editable(id)),
+            has_rows: active.is_some_and(|(_, doc)| doc.num_rows() > 0),
+            column: column
+                .as_ref()
+                .map_or(ribbon::ColumnKind::None, column_kind),
+            filter_active: active.is_some_and(|(tab, doc)| tab.grid.filter_counts(doc).is_some()),
+            can_undo: active.is_some_and(|(_, d)| d.can_undo()),
+            can_redo: active.is_some_and(|(_, d)| d.can_redo()),
+            details_visible: self.show_side_pane,
+            mode: self.config.appearance.mode,
+            tokens: ui.tokens,
+            text_size: ui.size,
+        }
+    }
+
+    /// `window` with the context menu open over it, where it was clicked
+    /// (up or to the left where it wouldn't fit).
+    fn context_menu<'a>(
+        &'a self,
+        window: Element<'a, Message>,
+        menu: &ContextMenu,
+        ui: Ui,
+    ) -> Element<'a, Message> {
+        let rows = self.selected_rows(menu.document).map_or(1, |r| r.len());
+        let columns = self.selected_columns(menu.document).map_or(1, |c| c.len());
+        let column = match menu.target {
+            MenuTarget::Column(c) => Some(c),
+            MenuTarget::Cell => self
+                .tab(menu.document)
+                .and_then(|t| t.grid.selected())
+                .map(|(_, c)| c),
+            _ => None,
+        };
+        let column_type = column.and_then(|c| {
+            self.workbook
+                .get(menu.document)
+                .and_then(|d| d.schema().fields().get(c).map(|f| f.data_type().clone()))
+        });
+        let line = self
+            .tab(menu.document)
+            .and_then(|t| t.grid.selected_item())
+            .and_then(|i| i.kind);
+        let sections = panes::menu_sections(menu.target, rows, columns, column_type.as_ref(), line);
+        let height = panes::menu_height(&sections, ui);
+        // The menu's corner where it was clicked, its shadow around it.
+        let raise = dialogs::RAISE;
+        let mut position = menu.position - iced::Vector::new(raise, raise);
+        if position.y + height > self.window_size.height {
+            position.y = (self.window_size.height - height).max(0.0);
+        }
+        if position.x + panes::MENU_WIDTH > self.window_size.width {
+            position.x = (position.x - panes::MENU_WIDTH).max(0.0);
+        }
+        stack![
+            window,
+            mouse_area(
+                container(iced::widget::Space::new())
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+            )
+            .on_press(Message::CloseMenu)
+            .on_right_press(Message::CloseMenu),
+            pin(panes::context_menu(sections, ui)).position(position),
+        ]
+        .into()
+    }
+
+    /// The card of the open dialog.
+    fn dialog_card<'a>(&'a self, dialog: &'a Dialog, ui: Ui) -> Element<'a, Message> {
+        match dialog {
             Dialog::Settings(draft) => {
                 settings::view(draft, &self.themes, self.themes_dir.as_deref(), ui.tokens)
                     .map(Message::Settings)
@@ -286,16 +272,68 @@ impl App {
                     .unwrap_or_default();
                 dialogs::confirm_close(name, ui.tokens)
             }
-        };
-        stack![
-            window,
-            opaque(
-                mouse_area(center(opaque(card)).id(DIALOG_ID).style(|_theme: &Theme| {
-                    container::Style::default().background(Color::from_rgba(0.0, 0.0, 0.0, 0.35))
-                }))
-                .on_press(Message::CloseDialog)
-            )
-        ]
-        .into()
+        }
     }
+}
+
+/// The cell editor's style, mixed with red by `flash` (0 to 1).
+fn flashed(theme: &Theme, status: text_input::Status, flash: f32) -> text_input::Style {
+    let mut style = text_input::default(theme, status);
+    if flash > 0.0
+        && let iced::Background::Color(base) = style.background
+    {
+        let red = theme.palette().danger;
+        let k = 0.5 * flash;
+        let mix = |a: f32, b: f32| a + (b - a) * k;
+        style.background = iced::Background::Color(Color {
+            r: mix(base.r, red.r),
+            g: mix(base.g, red.g),
+            b: mix(base.b, red.b),
+            a: base.a,
+        });
+        style.border.color = red;
+    }
+    style
+}
+
+/// What a column of `data_type` is to the ribbon.
+fn column_kind(data_type: &veta_core::arrow::datatypes::DataType) -> ribbon::ColumnKind {
+    use veta_core::arrow::datatypes::DataType;
+    use veta_core::values::node::NodeKind;
+    match NodeKind::of(data_type) {
+        NodeKind::Struct => ribbon::ColumnKind::Struct {
+            nested_structs: matches!(data_type, DataType::Struct(fields)
+                if fields.iter().any(|f| matches!(f.data_type(), DataType::Struct(_)))),
+        },
+        NodeKind::List | NodeKind::Map => ribbon::ColumnKind::List,
+        NodeKind::Value => ribbon::ColumnKind::Plain,
+    }
+}
+
+/// `window` under "Saving…", which takes no input.
+fn saving_overlay(window: Element<'_, Message>, ui: Ui) -> Element<'_, Message> {
+    let t = ui.tokens;
+    stack![
+        window,
+        opaque(
+            center(
+                container(crate::fonts::text(tr("ST_MSG_SAVING")).size(ui.heading()))
+                    .padding(24)
+                    .style(move |_theme: &Theme| {
+                        container::Style::default()
+                            .background(t.background)
+                            .color(t.text)
+                            .border(iced::Border {
+                                color: t.border,
+                                width: 1.0,
+                                radius: 8.0.into(),
+                            })
+                    })
+            )
+            .style(|_theme: &Theme| {
+                container::Style::default().background(Color::from_rgba(0.0, 0.0, 0.0, 0.25))
+            })
+        ),
+    ]
+    .into()
 }

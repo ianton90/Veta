@@ -17,6 +17,7 @@ mod rows;
 mod state;
 mod stats;
 mod steps;
+mod table;
 #[cfg(test)]
 mod tests;
 mod transfers;
@@ -452,6 +453,7 @@ impl App {
             Area::Documents => return self.documents_message(message),
             Area::Editing => return self.editing_message(message),
             Area::FileSettings => return self.file_settings_message(message),
+            Area::Grid => return self.grid_message(message),
             Area::Filter => return self.filter_message(message),
             Area::Menus => return self.menus_message(message),
             Area::Recipes => return self.recipes_message(message),
@@ -466,9 +468,6 @@ impl App {
                 return self.perform(action);
             }
             Message::Ribbon(message) => self.ribbon.update(message),
-            Message::RowsRead(id, read, result) => {
-                self.grid_do(id, |grid, doc| grid.install_read(read, result, doc));
-            }
             Message::WindowResized(size) => self.window_size = size,
             Message::Frame(now) => {
                 self.flash = self.flash.and_then(|(start, _)| {
@@ -477,75 +476,6 @@ impl App {
                         .then(|| (start, 1.0 - elapsed.as_secs_f32() / FLASH.as_secs_f32()))
                 });
             }
-            Message::Grid(id, event)
-                if !self.editable(id)
-                    && matches!(
-                        event,
-                        GridEvent::StartEdit { .. }
-                            | GridEvent::ClearCell
-                            | GridEvent::InsertRows
-                            | GridEvent::DeleteRows
-                            | GridEvent::MoveColumn { .. }
-                    ) =>
-            {
-                if !matches!(event, GridEvent::StartEdit { .. }) {
-                    self.not_editable(id);
-                }
-            }
-            Message::Grid(id, event) => match event {
-                GridEvent::Zoom(steps) => self.zoom_by(steps),
-                GridEvent::StartEdit { initial } => return self.start_edit(id, initial),
-                GridEvent::EditMove(nav) => {
-                    if self.commit_edit() {
-                        self.grid_do(id, |grid, doc| grid.apply(GridEvent::Navigate(nav), doc));
-                        return iced::widget::operation::focus(GRID_ID);
-                    }
-                }
-                GridEvent::InsertRows | GridEvent::DeleteRows
-                    if let Some(item) = self.selected_cell_item(id) =>
-                {
-                    let change = if event == GridEvent::InsertRows {
-                        ItemChange::InsertAbove
-                    } else {
-                        ItemChange::Remove
-                    };
-                    return self.insert_or_remove_item(id, &item, change);
-                }
-                GridEvent::InsertRows => self.insert_rows(id, false),
-                GridEvent::MoveColumn { from, to } => self.move_column(id, from, to),
-                GridEvent::DeleteRows => self.delete_rows(id),
-                GridEvent::ContextMenu { target, position } => {
-                    self.commit_edit();
-                    self.menu = Some(ContextMenu {
-                        document: id,
-                        target,
-                        position,
-                    });
-                }
-                GridEvent::ClearCell => {
-                    let on_slot = self
-                        .selected_cell_item(id)
-                        .is_some_and(|item| item.item.is_slot());
-                    if let Some(value) = self.selected_value(id).filter(|_| !on_slot) {
-                        match self.set_value(id, &value, None) {
-                            Ok(()) => self.refresh(id),
-                            Err(e) => self.errors.push(e),
-                        }
-                    }
-                }
-                event => {
-                    if matches!(
-                        event,
-                        GridEvent::Select { .. }
-                            | GridEvent::SelectItem { .. }
-                            | GridEvent::SelectRows { .. }
-                            | GridEvent::Navigate(_)
-                    ) {
-                        self.commit_edit_or_drop();
-                    }
-                    self.grid_do(id, |grid, doc| grid.apply(event, doc));
-                }
-            },
             Message::SideTab(side) => self.side_tab = side,
             Message::Tab(back) => return self.move_focus(back),
             Message::Key(action) => return self.shortcut(action),
