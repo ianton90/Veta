@@ -72,6 +72,10 @@ fn search_and_change() {
     assert_eq!(text(pad_start("7", 3, "0")), some("007"));
     assert_eq!(text(pad_end("ñ", 3, "*")), some("ñ**"));
     assert_eq!(text(pad_start("1234", 3, "0")), some("1234"));
+    // Past 2 GiB a value is null, without trying to make it (#276).
+    assert_eq!(text(pad_start("a", 100_000_000_000i64, "x")), None);
+    assert_eq!(text(pad_end("a", i64::MAX, "é")), None);
+    assert_eq!(text(crate::expr::text::repeat("ab", i64::MAX)), None);
 }
 
 #[test]

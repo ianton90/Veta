@@ -70,6 +70,7 @@
   "ERR_FORMULA_NOT_NUMBER": "{text} is not a number",
   "ERR_FORMULA_NO_RESULT": "row {row}: {function} has no result",
   "ERR_FORMULA_OUT_OF_RANGE": "{what} must be from {low} to {high}, not {value}",
+  "ERR_FORMULA_TEXT_TOO_LONG": "{what} makes more than 2 GiB of text in one batch of rows",
   "ERR_FORMULA_TOO_DEEP": "the expression is nested too deeply (more than {max} levels)",
   "ERR_FORMULA_TOO_LARGE": "{text} is too large",
   "ERR_FORMULA_TOO_SMALL": "{what} must be at least {min}",

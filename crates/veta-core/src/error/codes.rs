@@ -102,6 +102,7 @@ error_codes! {
     FormulaNoResult => "row {row}: {function} has no result",
     FormulaNotNumber => "{text} is not a number",
     FormulaOutOfRange => "{what} must be from {low} to {high}, not {value}",
+    FormulaTextTooLong => "{what} makes more than 2 GiB of text in one batch of rows",
     FormulaTooDeep => "the expression is nested too deeply (more than {max} levels)",
     FormulaTooLarge => "{text} is too large",
     FormulaTooSmall => "{what} must be at least {min}",

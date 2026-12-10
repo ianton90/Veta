@@ -76,7 +76,13 @@ struct TextFn {
     /// Utf8, Int64 or Boolean.
     out: DataType,
     f: fn(&[V]) -> Option<R>,
+    /// For functions that can make long text, the bytes a row's result
+    /// takes, worked out before making it (#276).
+    size: Option<fn(&[V]) -> usize>,
 }
+
+/// The most text Arrow holds in one value, and in one batch.
+const MAX_TEXT: usize = i32::MAX as usize;
 
 const T: Kind = Kind::Text;
 const W: Kind = Kind::Whole;
@@ -142,6 +148,7 @@ impl Function for TextFn {
         let columns = columns(self.args, args)?;
         let mut row: Vec<V> = Vec::with_capacity(columns.len());
         let mut results = Vec::with_capacity(at.rows);
+        let mut made = 0usize;
         for i in 0..at.rows {
             row.clear();
             for c in &columns {
@@ -151,10 +158,29 @@ impl Function for TextFn {
                     _ => break,
                 }
             }
-            results.push(match row.len() == columns.len() {
-                true => (self.f)(&row),
-                false => None,
-            });
+            if row.len() < columns.len() {
+                results.push(None);
+                continue;
+            }
+            // A value past Arrow's limit is null; a batch past it fails,
+            // checked before making the text when its size is known.
+            let size = self.size.map_or(0, |size| size(&row));
+            if size > MAX_TEXT {
+                results.push(None);
+                continue;
+            }
+            let too_long = || invalid!(FormulaTextTooLong, what = self.name);
+            if made + size > MAX_TEXT {
+                return Err(too_long());
+            }
+            let result = (self.f)(&row);
+            if let Some(R::T(s)) = &result {
+                made += s.len();
+                if made > MAX_TEXT {
+                    return Err(too_long());
+                }
+            }
+            results.push(result);
         }
         let result: ArrayRef = match self.out {
             DataType::Int64 => Arc::new(
@@ -210,6 +236,27 @@ fn call(
             args: kinds,
             out,
             f,
+            size: None,
+        },
+        args,
+    )
+}
+
+/// A text function whose result can be long: `size` gives its bytes.
+fn growing(
+    name: &'static str,
+    kinds: &'static [Kind],
+    f: fn(&[V]) -> Option<R>,
+    size: fn(&[V]) -> usize,
+    args: Vec<Expr>,
+) -> Expr {
+    Expr::call(
+        TextFn {
+            name,
+            args: kinds,
+            out: DataType::Utf8,
+            f,
+            size: Some(size),
         },
         args,
     )
@@ -437,42 +484,49 @@ pub fn replace(x: impl Into<Expr>, find: impl Into<Expr>, with: impl Into<Expr>)
     )
 }
 
-/// `x` written `n` times (null when `n` is negative).
+/// `x` written `n` times (null when `n` is negative, or past 2 GiB).
 pub fn repeat(x: impl Into<Expr>, n: impl Into<Expr>) -> Expr {
-    call(
+    growing(
         "repeat",
         &[T, W],
-        DataType::Utf8,
+        |v| Some(R::T(v[0].s().repeat(usize::try_from(v[1].n()).ok()?))),
         |v| {
-            let n = usize::try_from(v[1].n()).ok()?;
-            // Arrow text holds at most 2 GiB per batch.
-            (v[0].s().len().checked_mul(n)? < i32::MAX as usize).then(|| R::T(v[0].s().repeat(n)))
+            let n = usize::try_from(v[1].n()).unwrap_or(0);
+            v[0].s().len().saturating_mul(n)
         },
         vec![x.into(), n.into()],
     )
 }
 
 /// `x` made `width` characters long by putting the first character of
-/// `fill` before it (unchanged when already as long).
+/// `fill` before it (unchanged when already as long; null past 2 GiB).
 pub fn pad_start(x: impl Into<Expr>, width: impl Into<Expr>, fill: impl Into<Expr>) -> Expr {
-    call(
+    growing(
         "pad_start",
         &[T, W, T],
-        DataType::Utf8,
         |v| Some(R::T(pad(v, true))),
+        padded_size,
         vec![x.into(), width.into(), fill.into()],
     )
 }
 
 /// `x` made `width` characters long by putting `fill` after it.
 pub fn pad_end(x: impl Into<Expr>, width: impl Into<Expr>, fill: impl Into<Expr>) -> Expr {
-    call(
+    growing(
         "pad_end",
         &[T, W, T],
-        DataType::Utf8,
         |v| Some(R::T(pad(v, false))),
+        padded_size,
         vec![x.into(), width.into(), fill.into()],
     )
+}
+
+/// The bytes [`pad`] makes.
+fn padded_size(v: &[V]) -> usize {
+    let (s, width) = (v[0].s(), usize::try_from(v[1].n()).unwrap_or(0));
+    let fill = v[2].s().chars().next().map_or(0, char::len_utf8);
+    let missing = width.saturating_sub(s.chars().count());
+    s.len().saturating_add(missing.saturating_mul(fill))
 }
 
 fn pad(v: &[V], start: bool) -> String {

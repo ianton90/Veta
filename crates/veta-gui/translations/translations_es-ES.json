@@ -70,6 +70,7 @@
   "ERR_FORMULA_NOT_NUMBER": "{text} no es un número",
   "ERR_FORMULA_NO_RESULT": "fila {row}: {function} no tiene resultado",
   "ERR_FORMULA_OUT_OF_RANGE": "{what} debe estar entre {low} y {high}, no {value}",
+  "ERR_FORMULA_TEXT_TOO_LONG": "{what} genera más de 2 GiB de texto en un bloque de filas",
   "ERR_FORMULA_TOO_DEEP": "la expresión está anidada demasiado (más de {max} niveles)",
   "ERR_FORMULA_TOO_LARGE": "{text} es demasiado grande",
   "ERR_FORMULA_TOO_SMALL": "{what} debe ser al menos {min}",
