@@ -25,7 +25,7 @@
 //! Each operation is a [`Function`]: it checks the types it is given when
 //! the step is planned, and computes whole batches when it runs. A new
 //! function is a new type implementing it, plus the function or method that
-//! builds it. Decisions 77–93 list the names; the modules are `math`,
+//! builds it. Decisions 77–90 list the names; the modules are `math`,
 //! `stats`, `norm`, `text`, `date`, `list` and `structs`.
 
 mod arith;

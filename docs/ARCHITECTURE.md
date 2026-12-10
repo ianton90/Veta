@@ -466,7 +466,7 @@ script (#196): the design agreed in #197, the methods reviewed in #198.
 - `Column`: one column of a frame, with per-column methods (statistics, …).
   Frame-level methods are separate.
 - `Expr`: a formula as a tree of operations, built with operators,
-  methods and functions grouped in modules (decisions 77–93): `math`,
+  methods and functions grouped in modules (decisions 77–90): `math`,
   `stats`, `norm`, `text`, `date`, `list`, `structs`;
   `math::sqrt(col("a") * col("a") + col("b") * col("b"))`. It is applied
   with `df.apply_formula(name, expr, Invalid::Nan)` (in place of a column
