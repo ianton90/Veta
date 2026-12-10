@@ -372,45 +372,48 @@ impl Function for Rolling {
         let x = &args[0];
         let w = self.window;
         // A window past the rows read only gives nulls.
-        let mut values = Vec::with_capacity(w.min(x.len()));
+        let size = w.min(x.len());
         let result: ArrayRef = match self.data_type(&[x.data_type().clone()])? {
             DataType::Int64 => {
                 let x = whole(x)?;
-                let mut out = Vec::with_capacity(x.len());
-                for i in 0..x.len() {
-                    out.push(match i + 1 >= w {
-                        true => {
-                            values.clear();
-                            values.extend(
-                                (i + 1 - w..=i)
-                                    .filter(|&j| x.is_valid(j))
-                                    .map(|j| x.value(j)),
-                            );
-                            self.of.of_whole(&values)
-                        }
-                        false => None,
-                    });
-                }
+                let mut values = Vec::with_capacity(size);
+                let out = match whole_in_one_pass(self.of, &x, w) {
+                    Some(out) => out,
+                    None => (0..x.len())
+                        .map(|i| {
+                            (i + 1 >= w).then(|| {
+                                values.clear();
+                                values.extend(
+                                    (i + 1 - w..=i)
+                                        .filter(|&j| x.is_valid(j))
+                                        .map(|j| x.value(j)),
+                                );
+                                self.of.of_whole(&values)
+                            })?
+                        })
+                        .collect(),
+                };
                 Arc::new(Int64Array::from(out))
             }
             _ => {
                 let x = decimals(x)?;
-                let mut out = Vec::with_capacity(x.len());
-                let mut values = Vec::with_capacity(w.min(x.len()));
-                for i in 0..x.len() {
-                    out.push(match i + 1 >= w {
-                        true => {
-                            values.clear();
-                            values.extend(
-                                (i + 1 - w..=i)
-                                    .filter(|&j| x.is_valid(j))
-                                    .map(|j| x.value(j)),
-                            );
-                            self.of.of_decimals(&values)
-                        }
-                        false => None,
-                    });
-                }
+                let mut values = Vec::with_capacity(size);
+                let out = match decimals_in_one_pass(self.of, &x, w) {
+                    Some(out) => out,
+                    None => (0..x.len())
+                        .map(|i| {
+                            (i + 1 >= w).then(|| {
+                                values.clear();
+                                values.extend(
+                                    (i + 1 - w..=i)
+                                        .filter(|&j| x.is_valid(j))
+                                        .map(|j| x.value(j)),
+                                );
+                                self.of.of_decimals(&values)
+                            })?
+                        })
+                        .collect(),
+                };
                 Arc::new(Float64Array::from(out))
             }
         };
@@ -427,5 +430,251 @@ impl Function for Rolling {
         let rest = result.slice(skip, result.len() - skip);
         after.check(self.name(), &[x.slice(skip, x.len() - skip)], &rest)?;
         Ok(result)
+    }
+}
+
+/// Rolling sums, minimums and maximums of whole numbers in one pass over
+/// the rows (#282); `None` for other statistics, worked out window by
+/// window. Sums are kept as the window moves (exactly, in 128 bits).
+fn whole_in_one_pass(of: Of, x: &Int64Array, w: usize) -> Option<Vec<Option<i64>>> {
+    let value = |i: usize| x.is_valid(i).then(|| x.value(i));
+    match of {
+        Of::Sum => {
+            let (mut sum, mut count) = (0i128, 0usize);
+            let mut out = Vec::with_capacity(x.len());
+            for i in 0..x.len() {
+                if let Some(v) = value(i) {
+                    sum += i128::from(v);
+                    count += 1;
+                }
+                if let Some(v) = i.checked_sub(w).and_then(value) {
+                    sum -= i128::from(v);
+                    count -= 1;
+                }
+                let full = i + 1 >= w && count > 0;
+                out.push(full.then(|| i64::try_from(sum).ok()).flatten());
+            }
+            Some(out)
+        }
+        Of::Min | Of::Max => Some(extremes(x.len(), w, value, i64::cmp, of == Of::Max)),
+        _ => None,
+    }
+}
+
+/// Rolling sums, means, minimums and maximums of decimals in one pass over
+/// the rows (#282); `None` for other statistics. Sums are kept as the
+/// window moves (compensated, as pandas does), NaN and infinities counted
+/// apart so they leave with their row.
+fn decimals_in_one_pass(of: Of, x: &Float64Array, w: usize) -> Option<Vec<Option<f64>>> {
+    let value = |i: usize| x.is_valid(i).then(|| x.value(i));
+    match of {
+        Of::Sum | Of::Mean => {
+            let mut sum = WindowSum::default();
+            let mut out = Vec::with_capacity(x.len());
+            for i in 0..x.len() {
+                if let Some(v) = value(i) {
+                    sum.add(v, 1);
+                }
+                if let Some(v) = i.checked_sub(w).and_then(value) {
+                    sum.add(v, -1);
+                }
+                if !sum.total.is_finite() {
+                    // Past f64's range: worked out again from the window.
+                    sum = WindowSum::default();
+                    for j in i.saturating_sub(w - 1)..=i {
+                        if let Some(v) = value(j) {
+                            sum.add(v, 1);
+                        }
+                    }
+                }
+                out.push((i + 1 >= w).then(|| sum.get(of == Of::Mean)).flatten());
+            }
+            Some(out)
+        }
+        Of::Min | Of::Max => Some(extremes(x.len(), w, value, f64::total_cmp, of == Of::Max)),
+        _ => None,
+    }
+}
+
+/// The sum of a window's decimals: the finite ones compensated
+/// (Neumaier), the others counted.
+#[derive(Debug, Default)]
+struct WindowSum {
+    total: f64,
+    compensation: f64,
+    values: i64,
+    nans: i64,
+    infinite: i64,
+    minus_infinite: i64,
+}
+
+impl WindowSum {
+    /// Adds `v` (`sign` 1) or takes it away (`sign` -1).
+    fn add(&mut self, v: f64, sign: i64) {
+        self.values += sign;
+        if v.is_nan() {
+            self.nans += sign;
+        } else if v == f64::INFINITY {
+            self.infinite += sign;
+        } else if v == f64::NEG_INFINITY {
+            self.minus_infinite += sign;
+        } else {
+            let v = v * sign as f64;
+            let t = self.total + v;
+            // Past f64's range the caller sums the window again.
+            if t.is_finite() {
+                self.compensation += match self.total.abs() >= v.abs() {
+                    true => (self.total - t) + v,
+                    false => (v - t) + self.total,
+                };
+            }
+            self.total = t;
+        }
+    }
+
+    /// The sum, or the mean; `None` with no values.
+    fn get(&self, mean: bool) -> Option<f64> {
+        let sum = match (self.nans, self.infinite, self.minus_infinite) {
+            _ if self.values == 0 => return None,
+            (0, 0, 0) => self.total + self.compensation,
+            (0, 0, _) => f64::NEG_INFINITY,
+            (0, _, 0) => f64::INFINITY,
+            _ => f64::NAN,
+        };
+        Some(match mean {
+            true => sum / self.values as f64,
+            false => sum,
+        })
+    }
+}
+
+/// The lowest (or, with `highest`, the highest) value in each window of `w`
+/// rows; `None` before the first full window and where a window has no
+/// value. A queue keeps the values that can still be a window's: each one
+/// a later value beats is dropped, so every row is added and removed once.
+fn extremes<T: Copy>(
+    rows: usize,
+    w: usize,
+    value: impl Fn(usize) -> Option<T>,
+    order: impl Fn(&T, &T) -> std::cmp::Ordering,
+    highest: bool,
+) -> Vec<Option<T>> {
+    let mut queue: std::collections::VecDeque<(usize, T)> = std::collections::VecDeque::new();
+    let mut out = Vec::with_capacity(rows);
+    for i in 0..rows {
+        if let Some(v) = value(i) {
+            while let Some((_, last)) = queue.back() {
+                let beaten = match highest {
+                    true => order(last, &v).is_le(),
+                    false => order(last, &v).is_ge(),
+                };
+                if !beaten {
+                    break;
+                }
+                queue.pop_back();
+            }
+            queue.push_back((i, v));
+        }
+        while queue.front().is_some_and(|(first, _)| i - first >= w) {
+            queue.pop_front();
+        }
+        out.push(
+            (i + 1 >= w)
+                .then(|| queue.front().map(|(_, v)| *v))
+                .flatten(),
+        );
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Window by window, as for the other statistics.
+    fn naive<T: Copy>(
+        rows: &[Option<T>],
+        w: usize,
+        of: impl Fn(&[T]) -> Option<T>,
+    ) -> Vec<Option<T>> {
+        (0..rows.len())
+            .map(|i| {
+                let window: Vec<T> = rows[(i + 1).saturating_sub(w)..=i]
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .collect();
+                (i + 1 >= w).then(|| of(&window)).flatten()
+            })
+            .collect()
+    }
+
+    /// Rows with nulls, repeats and, for decimals, NaN and infinities.
+    fn rows(n: usize) -> Vec<Option<i64>> {
+        let mut seed = 7u64;
+        (0..n)
+            .map(|_| {
+                seed = seed
+                    .wrapping_mul(6364136223846793005)
+                    .wrapping_add(1442695040888963407);
+                let r = (seed >> 33) as i64;
+                (r % 7 != 0).then_some(r % 1000 - 500)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn one_pass_matches_window_by_window() {
+        let ints = rows(400);
+        let x = Int64Array::from(ints.clone());
+        let specials = [f64::NAN, f64::INFINITY, f64::NEG_INFINITY];
+        let floats: Vec<Option<f64>> = ints
+            .iter()
+            .enumerate()
+            .map(|(i, v)| match i % 97 {
+                10 | 50 | 60 => Some(specials[i % 3]),
+                _ => v.map(|v| v as f64 / 8.0),
+            })
+            .collect();
+        let y = Float64Array::from(floats.clone());
+        for w in [1, 2, 3, 10, 64, 399, 400, 500] {
+            for of in [Of::Sum, Of::Min, Of::Max] {
+                let got = whole_in_one_pass(of, &x, w).unwrap();
+                assert_eq!(got, naive(&ints, w, |v| of.of_whole(v)), "{of:?} {w}");
+            }
+            for of in [Of::Sum, Of::Mean, Of::Min, Of::Max] {
+                let got = decimals_in_one_pass(of, &y, w).unwrap();
+                let expected = naive(&floats, w, |v| of.of_decimals(v));
+                let same = got.iter().zip(&expected).all(|(a, b)| match (a, b) {
+                    (Some(a), Some(b)) => {
+                        a == b || (a.is_nan() && b.is_nan()) || (a - b).abs() < 1e-9
+                    }
+                    (a, b) => a.is_none() && b.is_none(),
+                });
+                assert!(same, "{of:?} {w}: {got:?}");
+            }
+        }
+        assert_eq!(whole_in_one_pass(Of::Median, &x, 3), None);
+    }
+
+    #[test]
+    fn sums_past_the_range() {
+        let big = Float64Array::from(vec![1e308, 1e308, -1e308, 1.0, 2.0]);
+        let sums = decimals_in_one_pass(Of::Sum, &big, 2).unwrap();
+        assert_eq!(
+            sums,
+            [
+                None,
+                Some(f64::INFINITY),
+                Some(0.0),
+                Some(-1e308 + 1.0),
+                Some(3.0)
+            ]
+        );
+        let whole = Int64Array::from(vec![i64::MAX, 1, -1]);
+        assert_eq!(
+            whole_in_one_pass(Of::Sum, &whole, 2).unwrap(),
+            [None, None, Some(0)]
+        );
     }
 }
