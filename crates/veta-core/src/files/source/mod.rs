@@ -764,17 +764,10 @@ impl PagedSource {
             }
             batches.push(batch);
         }
-        // When deleted for disk space, read again from the file.
-        let rebuild = self.path.as_ref().map(|(path, _, _)| {
-            let (path, metadata) = (path.clone(), self.metadata.clone());
-            Box::new(move || {
-                let file = File::open(&path)?;
-                ParquetRecordBatchReaderBuilder::new_with_metadata(file, metadata.clone())
-                    .build()?
-                    .map(|batch| Ok(batch?))
-                    .collect()
-            }) as crate::plan::store::Rebuild
-        });
+        let rebuild = self
+            .path
+            .as_ref()
+            .map(|(path, len, modified)| rebuild(path, *len, *modified, &self.metadata));
         Ok(Some(Table::with_rebuild(
             self.schema.clone(),
             batches,
@@ -918,6 +911,30 @@ impl DataSource for PagedSource {
         }
         Ok(concat_batches(&schema, &parts)?)
     }
+}
+
+/// Reads the file at `path` again, for a table of it deleted for disk
+/// space; an error if the file has changed since (saved over, say): its
+/// footer would no longer be `metadata`.
+fn rebuild(
+    path: &std::path::Path,
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+    metadata: &ArrowReaderMetadata,
+) -> crate::plan::store::Rebuild {
+    let (path, metadata) = (path.to_owned(), metadata.clone());
+    Box::new(move || {
+        let file = File::open(&path)?;
+        let meta = file.metadata()?;
+        if meta.len() != len || meta.modified().ok() != modified {
+            return Err(crate::error::invalid!(FileChanged, path = path.display()));
+        }
+        ParquetRecordBatchReaderBuilder::new_with_metadata(file, metadata.clone())
+            .with_batch_size(CHUNK_ROWS)
+            .build()?
+            .map(|batch| Ok(batch?))
+            .collect()
+    })
 }
 
 fn clamp(range: Range<usize>, len: usize) -> Range<usize> {

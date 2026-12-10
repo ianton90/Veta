@@ -161,6 +161,14 @@ impl Table {
             return Ok(());
         };
         let all = concat_batches(&self.schema, &rebuild()?)?;
+        let rows = self.offsets.last().copied().unwrap_or(0);
+        if all.num_rows() != rows {
+            return Err(crate::error::invalid!(
+                RebuiltRows,
+                found = all.num_rows(),
+                expected = rows
+            ));
+        }
         let batches = self
             .offsets
             .windows(2)
@@ -443,20 +451,26 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::{Error, ErrorCode};
     use arrow::array::{Array, Int64Array};
     use arrow::datatypes::{DataType, Field, Schema};
 
-    fn table(values: Range<i64>) -> Arc<Table> {
+    /// `values` in batches of 1000, in a column `n`.
+    fn table_batches(values: Range<i64>) -> Vec<RecordBatch> {
         let schema = Arc::new(Schema::new(vec![Field::new("n", DataType::Int64, false)]));
-        let batches = values
+        values
             .clone()
             .step_by(1000)
             .map(|start| {
                 let column = Int64Array::from_iter_values(start..(start + 1000).min(values.end));
                 RecordBatch::try_new(schema.clone(), vec![Arc::new(column)]).unwrap()
             })
-            .collect();
-        Table::new(schema, batches).unwrap()
+            .collect()
+    }
+
+    fn table(values: Range<i64>) -> Arc<Table> {
+        let schema = Arc::new(Schema::new(vec![Field::new("n", DataType::Int64, false)]));
+        Table::new(schema, table_batches(values)).unwrap()
     }
 
     #[test]
@@ -475,9 +489,18 @@ mod tests {
         let batches = make().unwrap();
         let rebuilt = Table::with_rebuild(schema, batches, Some(Box::new(make))).unwrap();
         let plain = table(0..5000);
+        // Made again with fewer rows (its file changed): an error, not a panic.
+        let short = Table::with_rebuild(
+            Arc::new(Schema::new(vec![Field::new("n", DataType::Int64, false)])),
+            table_batches(0..5000),
+            Some(Box::new(|| Ok(table_batches(0..10)))),
+        )
+        .unwrap();
         spill_over(0).unwrap();
         delete_over(0);
         assert!(matches!(*lock(&rebuilt.state), State::Gone));
+        let err = short.read(0..10).unwrap_err();
+        assert!(matches!(&err, Error::Invalid(i) if i.code == ErrorCode::RebuiltRows));
         assert!(plain.on_disk(), "can't be rebuilt, so it stays");
         let batch = rebuilt.read(4990..5000).unwrap();
         let column = batch

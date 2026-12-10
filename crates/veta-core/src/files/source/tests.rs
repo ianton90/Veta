@@ -196,3 +196,22 @@ fn moving_into_memory_lets_go_of_the_pages() {
         [99_999, 100_000]
     );
 }
+
+#[test]
+fn a_file_changed_since_is_not_read_again() {
+    let dir = TempDir::new();
+    let path = dir.join("large.parquet");
+    fixtures::large(&path, 1_000, 500);
+    let source = paged(&path, usize::MAX);
+    let (_, len, modified) = source.path.clone().unwrap();
+    let again = rebuild(&path, len, modified, &source.metadata);
+    assert_eq!(
+        again().unwrap().iter().map(|b| b.num_rows()).sum::<usize>(),
+        1_000
+    );
+
+    // Saved over with other data: refused, not read with the old footer.
+    fixtures::large(&path, 10, 5);
+    let err = again().unwrap_err();
+    assert!(matches!(&err, Error::Invalid(i) if i.code == crate::error::ErrorCode::FileChanged));
+}
