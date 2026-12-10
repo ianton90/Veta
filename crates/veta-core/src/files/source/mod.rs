@@ -61,9 +61,6 @@ pub trait DataSource: fmt::Debug + Send + Sync {
         None
     }
 
-    /// Rows `runs` (sorted, apart) of the columns named in `names` (in the
-    /// schema's order), one run after another. Sources that store rows in
-    /// pages skip the pages between runs.
     /// Reads a source read as needed into memory, if it fits the memory
     /// budget, reporting to `progress` (which can cancel it); later reads
     /// come from memory. Whether the source is now in memory; `false` for
@@ -72,6 +69,9 @@ pub trait DataSource: fmt::Debug + Send + Sync {
         Ok(false)
     }
 
+    /// Rows `runs` (sorted, apart) of the columns named in `names` (in the
+    /// schema's order), one run after another. Sources that store rows in
+    /// pages skip the pages between runs.
     fn read_runs(&self, runs: &[Range<usize>], names: &[String]) -> Result<RecordBatch> {
         let (Some(first), Some(last)) = (runs.first(), runs.last()) else {
             return self.read_columns(0..0, names);
