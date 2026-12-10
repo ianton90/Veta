@@ -29,6 +29,10 @@ struct Entries {
     edits: Vec<(Arc<str>, usize, ArrayRef)>,
     /// Bytes of the edits up to each version (`bytes[v]`: the first `v`).
     bytes: Vec<usize>,
+    /// The highest row edited up to each version (`last_row[v - 1]`).
+    last_row: Vec<usize>,
+    /// Each column edited, and the first version that edits it.
+    columns: HashMap<Arc<str>, usize>,
     /// By column and row: the versions that set the cell.
     index: HashMap<Arc<str>, BTreeMap<usize, Versions>>,
 }
@@ -42,6 +46,9 @@ impl Entries {
         self.bytes
             .push(total + value.get_array_memory_size() + EDIT_OVERHEAD);
         let version = self.edits.len() + 1;
+        let last = self.last_row.last().copied().unwrap_or(0);
+        self.last_row.push(last.max(row));
+        self.columns.entry(column.clone()).or_insert(version);
         let cells = self.index.entry(column.clone()).or_default();
         cells.entry(row).or_default().push((version, value.clone()));
         self.edits.push((column, row, value));
@@ -104,12 +111,18 @@ impl CellView {
         self.read().bytes.get(self.version).copied().unwrap_or(0)
     }
 
-    /// The column and row of each edit seen.
-    pub(crate) fn cells(&self) -> Vec<(Arc<str>, usize)> {
-        self.read().edits[..self.version]
+    /// The columns of the edits seen, and the highest row they set: what
+    /// the input must have, checked without going over every edit (#281).
+    pub(crate) fn reach(&self) -> (Vec<Arc<str>>, Option<usize>) {
+        let entries = self.read();
+        let columns = entries
+            .columns
             .iter()
-            .map(|(column, row, _)| (column.clone(), *row))
-            .collect()
+            .filter(|(_, first)| **first <= self.version)
+            .map(|(column, _)| column.clone())
+            .collect();
+        let last_row = self.version.checked_sub(1).map(|v| entries.last_row[v]);
+        (columns, last_row)
     }
 
     /// The edits seen, in the order made: column, row, new value.
@@ -186,9 +199,13 @@ mod tests {
         assert_eq!(values(&c)[..3], [0, 100, 300]);
         assert_eq!(values(&b)[..3], [0, 200, 2]);
         assert_eq!(
-            (a.cells().len(), b.cells().len(), c.cells().len()),
+            (a.edits().len(), b.edits().len(), c.edits().len()),
             (1, 3, 2)
         );
         assert!(b.bytes() > a.bytes());
+        assert_eq!(a.reach(), (vec![Arc::from("n")], Some(1)));
+        assert_eq!(b.reach().1, Some(9));
+        assert_eq!(c.reach().1, Some(2));
+        assert_eq!(CellView::new().reach(), (vec![], None));
     }
 }

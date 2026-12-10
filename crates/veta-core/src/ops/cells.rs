@@ -35,14 +35,16 @@ impl Step for SetCells {
     }
 
     fn plan(&self, input: &Arc<Node>, _context: &Context) -> Result<Planned> {
-        for (column, row) in self.0.cells() {
+        let (columns, last_row) = self.0.reach();
+        for column in columns {
             input
                 .schema()
                 .index_of(&column)
                 .map_err(|_| invalid!(ColumnNotFound, column = column))?;
-            if row >= input.rows()? {
-                return Err(invalid!(RowPastEnd, row = row, rows = input.rows()?));
-            }
+        }
+        let rows = input.rows()?;
+        if let Some(row) = last_row.filter(|&row| row >= rows) {
+            return Err(invalid!(RowPastEnd, row = row, rows = rows));
         }
         Ok(Planned {
             schema: input.schema().clone(),

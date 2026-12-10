@@ -72,9 +72,10 @@ impl DataFrame {
             .cloned()
             .unwrap_or_else(|| self.node.root());
         let mut columns: Vec<usize> = cells
-            .cells()
+            .reach()
+            .0
             .iter()
-            .filter_map(|(name, _)| self.schema_ref().index_of(name).ok())
+            .filter_map(|name| self.schema_ref().index_of(name).ok())
             .collect();
         columns.sort_unstable();
         columns.dedup();
