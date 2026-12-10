@@ -93,7 +93,8 @@ veta-core/src/
                          row groups a condition may hold in, from the
                          file's statistics), math.rs (the math
                          module), stats/ (across values, totals,
-                         running and ranking, distributions), norm.rs,
+                         running and ranking, windows.rs: rolling
+                         windows in one pass, distributions), norm.rs,
                          text.rs, date/ (calendar: wall clock and
                          instants; arith: + and - with durations),
                          list.rs (and set operations), items.rs

@@ -100,11 +100,12 @@ pub(crate) fn quantile_unsorted(values: &mut [f64], p: f64) -> Option<f64> {
     let at = p.clamp(0.0, 1.0) * last as f64;
     let (low, high) = (at.floor() as usize, at.ceil() as usize);
     let (_, &mut below, rest) = values.select_nth_unstable_by(low, f64::total_cmp);
-    let above = match high > low {
-        // The next value up: the smallest of those after it.
-        true => rest.iter().copied().fold(f64::INFINITY, f64::min),
-        false => below,
-    };
+    if high == low {
+        // Not weighed with the next one: an infinity times 0 is NaN.
+        return Some(below);
+    }
+    // The next value up: the smallest of those after it, in the same order.
+    let above = rest.iter().copied().min_by(f64::total_cmp)?;
     let weight = at - low as f64;
     Some(below * (1.0 - weight) + above * weight)
 }
@@ -115,6 +116,9 @@ pub(super) fn quantile(sorted: &[f64], p: f64) -> Option<f64> {
     let last = sorted.len().checked_sub(1)?;
     let at = p.clamp(0.0, 1.0) * last as f64;
     let (low, high) = (at.floor() as usize, at.ceil() as usize);
+    if high == low {
+        return Some(sorted[low]);
+    }
     let weight = at - low as f64;
     Some(sorted[low] * (1.0 - weight) + sorted[high] * weight)
 }

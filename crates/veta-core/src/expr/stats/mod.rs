@@ -26,6 +26,7 @@ mod across;
 mod dist;
 mod running;
 mod total;
+mod windows;
 
 use super::Expr;
 use super::math::{real1, real2, whole2};
