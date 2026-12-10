@@ -175,3 +175,24 @@ fn paged_reads_runs_skipping_pages() {
     source.read(0..250_000).unwrap();
     assert_eq!(ids(&source.read_runs(&runs, &names).unwrap()), expected);
 }
+
+#[test]
+fn moving_into_memory_lets_go_of_the_pages() {
+    let dir = TempDir::new();
+    let path = dir.join("large.parquet");
+    fixtures::large(&path, 250_000, 100_000);
+    let source = paged(&path, usize::MAX);
+    source.read(0..10).unwrap();
+    assert!(source.cached_bytes() > 0);
+
+    assert!(source.load_into_memory(None).unwrap());
+    assert_eq!(source.mode(), SourceMode::InMemory);
+    assert_eq!(source.cached_bytes(), 0);
+    // A read that started before, finishing after: its chunk isn't kept.
+    source.chunk(2).unwrap();
+    assert_eq!(source.cached_bytes(), 0);
+    assert_eq!(
+        ids(&source.read(99_999..100_001).unwrap()),
+        [99_999, 100_000]
+    );
+}

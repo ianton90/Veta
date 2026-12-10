@@ -503,6 +503,11 @@ impl PagedSource {
         let batch = self.load_chunk(index)?;
 
         let mut cache = self.lock_cache();
+        // Read into memory meanwhile: the cache was emptied for good (the
+        // check is under the lock `load_into_memory` empties it with).
+        if self.memory.get().is_some() {
+            return Ok(batch);
+        }
         let size = batch.get_array_memory_size();
         while cache.bytes + size > self.budget {
             let Some(evict) = cache.order.pop_front() else {
@@ -668,10 +673,15 @@ impl PagedSource {
     fn keep(&self, cursor: Cursor) {
         let dropped = {
             let mut cursors = self.lock_cursors();
-            cursors.push(cursor);
-            let limit = 2 * crate::parallel::threads();
-            let extra = cursors.len().saturating_sub(limit);
-            cursors.drain(..extra).collect::<Vec<_>>()
+            if self.memory.get().is_some() {
+                // Read into memory meanwhile: no more chunks to decode.
+                vec![cursor]
+            } else {
+                cursors.push(cursor);
+                let limit = 2 * crate::parallel::threads();
+                let extra = cursors.len().saturating_sub(limit);
+                cursors.drain(..extra).collect::<Vec<_>>()
+            }
         };
         // Outside the lock: dropping may wait for a reader thread.
         drop(dropped);
@@ -810,7 +820,9 @@ impl DataSource for PagedSource {
             cache.order.clear();
             cache.bytes = 0;
             drop(cache);
-            drop(std::mem::take(&mut *self.lock_cursors()));
+            // Outside the lock: dropping may wait for a reader thread.
+            let cursors = std::mem::take(&mut *self.lock_cursors());
+            drop(cursors);
         }
         Ok(self.memory.get().is_some())
     }
