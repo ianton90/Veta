@@ -175,7 +175,7 @@ impl Preview {
             false => tr("ST_DLG_PREVIEW_RESULT"),
         };
         let header = std::iter::once(tr("ST_DLG_PREVIEW_ROW"))
-            .chain(columns.iter().map(|c| format!("[{c}]")))
+            .chain(columns.iter().map(|c| veta_core::expr::column_ref(c)))
             .chain([result]);
         // The row number, the columns read, the result (twice as wide).
         let last = columns.len() + 1;

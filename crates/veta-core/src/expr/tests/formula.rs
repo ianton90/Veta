@@ -194,9 +194,28 @@ fn written_back_as_text() {
     }
     assert_eq!(((col("b") + 1) * 2).to_formula().unwrap(), "(b + 1) * 2");
     assert_eq!(col("unit price").to_formula().unwrap(), "[unit price]");
+    assert_eq!(col("price [EUR]").to_formula().unwrap(), "[price [EUR]]]");
     let map = crate::expr::list::map(col("s"), crate::expr::list::element() * 2);
     assert_eq!(map.to_formula().unwrap(), "map(s, element() * 2)");
     // Settings a formula can't write yet.
     assert_eq!(norm::rank_normal(col("b")).to_formula(), None);
     assert_eq!(stats::mean([col("b")]).to_formula(), None);
+}
+
+#[test]
+fn brackets_in_column_names_are_doubled() {
+    use arrow::datatypes::{DataType, Field, Schema};
+    let schema = Schema::new(vec![
+        Field::new("price [EUR]", DataType::Int64, true),
+        Field::new("]", DataType::Int64, true),
+    ]);
+    let expr = parse("[price [EUR]]] + []]]", &schema).unwrap();
+    assert_eq!(expr.columns(), ["price [EUR]", "]"]);
+    assert_eq!(crate::expr::column_ref("price [EUR]"), "[price [EUR]]]");
+    // One `]` too few: the bracket is still open.
+    let error = parse("[price [EUR]] + 1", &schema).unwrap_err();
+    assert!(
+        format!("{error:?}").contains("FormulaMissingBracket"),
+        "{error:?}"
+    );
 }

@@ -63,12 +63,23 @@ fn lex(source: &str) -> Result<Vec<At<Token>>> {
             ')' => Token::Close,
             ',' => Token::Comma,
             '[' => {
-                let end = chars[i..]
-                    .iter()
-                    .position(|&c| c == ']')
-                    .ok_or_else(|| fail(invalid!(FormulaMissingBracket)))?;
-                let name: String = chars[i + 1..i + end].iter().collect();
-                i += end;
+                // `]]` inside stands for `]` (see `column_ref`).
+                let mut name = String::new();
+                i += 1;
+                loop {
+                    match chars.get(i) {
+                        None => return Err(fail(invalid!(FormulaMissingBracket))),
+                        Some(']') if chars.get(i + 1) == Some(&']') => {
+                            name.push(']');
+                            i += 2;
+                        }
+                        Some(']') => break,
+                        Some(&c) => {
+                            name.push(c);
+                            i += 1;
+                        }
+                    }
+                }
                 Token::Column(name)
             }
             '"' => {
@@ -337,7 +348,7 @@ pub(super) fn parse(source: &str) -> Result<Node> {
         let text = match token {
             Token::Number(t) | Token::Name(t) => t.clone(),
             Token::Text(t) => format!("\"{t}\""),
-            Token::Column(c) => format!("[{c}]"),
+            Token::Column(c) => super::column_ref(c),
             Token::Op(op) => (*op).to_owned(),
             Token::Open => "(".into(),
             Token::Close => ")".into(),

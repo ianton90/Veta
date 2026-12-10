@@ -221,7 +221,7 @@ impl App {
         let steps = vec![
             Op::ApplyFormula {
                 name: name.clone(),
-                formula: format!("[{column}]"),
+                formula: veta_core::expr::column_ref(&column),
                 invalid: veta_core::Invalid::default(),
             },
             Op::MoveColumns {

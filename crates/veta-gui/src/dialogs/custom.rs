@@ -187,7 +187,7 @@ impl CustomDialog {
             .schema
             .fields()
             .iter()
-            .map(|f| format!("[{}]", f.name()))
+            .map(|f| veta_core::expr::column_ref(f.name()))
             .collect();
         let title = match self.filter {
             true => tr("ST_DLG_FILTER_FORMULA_TITLE"),

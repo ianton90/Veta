@@ -847,7 +847,7 @@
   "ST_FN_TEXT_UPPER": "En mayúsculas.",
   "ST_FN_TEXT_UPPER_EX": "upper(\"abc\") → ABC",
   "ST_FORMULA_EDIT_HINT": "Intro para aplicar · Esc para cancelar",
-  "ST_FORMULA_HELP": "Columnas: [Nombre] o nombre. Operadores: + - * / % ^ & (unir texto) = <> < <= > >= AND OR NOT. Funciones: en la lista (mayúsculas o minúsculas); pulsa una para insertarla.",
+  "ST_FORMULA_HELP": "Columnas: [Nombre] o nombre (]] para un ] en el nombre). Operadores: + - * / % ^ & (unir texto) = <> < <= > >= AND OR NOT. Funciones: en la lista (mayúsculas o minúsculas); pulsa una para insertarla.",
   "ST_FORMULA_KEY": "clave",
   "ST_FORMULA_PREVIEW_SOURCE": "Mostrando los datos de origen. Los cambios están desactivados.",
   "ST_FORMULA_PREVIEW_STEP": "Mostrando los datos tras el paso {n} de {total}. Los cambios están desactivados.",

@@ -847,7 +847,7 @@
   "ST_FN_TEXT_UPPER": "In capitals.",
   "ST_FN_TEXT_UPPER_EX": "upper(\"abc\") → ABC",
   "ST_FORMULA_EDIT_HINT": "Enter to apply · Esc to cancel",
-  "ST_FORMULA_HELP": "Columns: [Name] or name. Operators: + - * / % ^ & (join text) = <> < <= > >= AND OR NOT. Functions: in the list (any case); click one to insert it.",
+  "ST_FORMULA_HELP": "Columns: [Name] or name (]] for a ] in a name). Operators: + - * / % ^ & (join text) = <> < <= > >= AND OR NOT. Functions: in the list (any case); click one to insert it.",
   "ST_FORMULA_KEY": "key",
   "ST_FORMULA_PREVIEW_SOURCE": "Showing the source data. Changes are disabled.",
   "ST_FORMULA_PREVIEW_STEP": "Showing the data after step {n} of {total}. Changes are disabled.",

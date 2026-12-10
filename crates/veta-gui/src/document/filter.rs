@@ -3,6 +3,7 @@
 //! formulas they write, to edit the step).
 
 use veta_core::arrow::datatypes::{DataType, Schema};
+use veta_core::expr::column_ref;
 use veta_core::values::is_text;
 
 /// Rows are kept when all (or any) conditions hold.
@@ -93,7 +94,7 @@ impl Condition {
     }
 
     fn formula(&self, schema: &Schema) -> String {
-        let column = format!("[{}]", self.column);
+        let column = column_ref(&self.column);
         let ignore = self.ignores_case(schema);
         let nested = column_type(schema, &self.column).is_some_and(DataType::is_nested);
         let (left, value) = match ignore {
@@ -250,10 +251,20 @@ fn column_at(text: &str) -> Option<(String, Read, &str)> {
         (_, Some(rest)) => (rest, Read::Json),
         _ => (text, Read::Plain),
     };
-    let rest = text.strip_prefix('[')?;
-    let end = rest.find(']')?;
-    let column = rest[..end].to_owned();
-    let rest = &rest[end + 1..];
+    let mut chars = text.strip_prefix('[')?.char_indices().peekable();
+    // `]]` stands for `]` in the name.
+    let mut column = String::new();
+    let end = loop {
+        match chars.next()? {
+            (i, ']') if chars.peek().is_none_or(|(_, c)| *c != ']') => break i,
+            (_, ']') => {
+                chars.next();
+                column.push(']');
+            }
+            (_, c) => column.push(c),
+        }
+    };
+    let rest = &text[1 + end + 1..];
     let rest = match read {
         Read::Plain => rest,
         _ => rest.strip_prefix(')')?,
@@ -407,6 +418,26 @@ mod tests {
             Some(any)
         );
         assert_eq!(Filter::from_formula("[score] * 2 > 1", &schema), None);
+    }
+
+    #[test]
+    fn brackets_in_column_names() {
+        let schema = Schema::new(vec![
+            Field::new("price [EUR]", DataType::Float64, true),
+            Field::new("tag]", DataType::Utf8, true),
+        ]);
+        let filter = Filter {
+            conditions: vec![
+                c("price [EUR]", FilterOp::Greater, "2", false),
+                c("tag]", FilterOp::StartsWith, "a]", true),
+            ],
+            match_all: true,
+            exclude: false,
+        };
+        let text = filter.formula(&schema);
+        assert_eq!(text, "[price [EUR]]] > 2 AND starts_with([tag]]], \"a]\")");
+        assert!(veta_core::expr::parse(&text, &schema).is_ok());
+        assert_eq!(Filter::from_formula(&text, &schema), Some(filter));
     }
 
     #[test]

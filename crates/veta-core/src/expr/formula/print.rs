@@ -44,7 +44,7 @@ fn column(name: &str) -> String {
             .any(|k| k.eq_ignore_ascii_case(name));
     match bare {
         true => name.to_owned(),
-        false => format!("[{name}]"),
+        false => super::column_ref(name),
     }
 }
 

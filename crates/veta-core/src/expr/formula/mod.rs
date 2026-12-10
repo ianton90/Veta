@@ -53,6 +53,12 @@ pub fn parse(text: &str, schema: &Schema) -> Result<Expr> {
     Ok(Expr(Kind::Formula(Arc::from(text.trim()), Arc::new(expr))))
 }
 
+/// A column as a formula refers to it: its name in brackets, with each `]`
+/// in it written twice (`[price [EUR]]]`).
+pub fn column_ref(name: &str) -> String {
+    format!("[{}]", name.replace(']', "]]"))
+}
+
 /// `error`, at character `at` (from 0) of the formula.
 fn at(error: Error, at: usize) -> Error {
     match &error {
