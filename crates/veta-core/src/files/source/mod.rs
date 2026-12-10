@@ -747,7 +747,7 @@ impl PagedSource {
         if let Some(progress) = progress {
             progress.start(Task::Reading, self.num_rows as u64);
         }
-        let mut batches = Vec::new();
+        let mut batches = Batches::new(self.schema.clone());
         let mut bytes = 0usize;
         for index in 0..self.chunks.len() {
             let cached = self.lock_cache().batches.get(&index).cloned();
@@ -762,7 +762,7 @@ impl PagedSource {
             if let Some(progress) = progress {
                 progress.advance(batch.num_rows() as u64)?;
             }
-            batches.push(batch);
+            batches.push(batch)?;
         }
         let rebuild = self
             .path
@@ -770,7 +770,7 @@ impl PagedSource {
             .map(|(path, len, modified)| rebuild(path, *len, *modified, &self.metadata));
         Ok(Some(Table::with_rebuild(
             self.schema.clone(),
-            batches,
+            batches.finish()?,
             rebuild,
         )?))
     }
@@ -910,6 +910,55 @@ impl DataSource for PagedSource {
             parts.push(batch.slice(from, to - from));
         }
         Ok(concat_batches(&schema, &parts)?)
+    }
+}
+
+/// Batches of [`CHUNK_ROWS`] rows or more, as files read into memory come
+/// (decision 72): chunks of small row groups are joined as they come.
+struct Batches {
+    schema: SchemaRef,
+    done: Vec<RecordBatch>,
+    small: Vec<RecordBatch>,
+    small_rows: usize,
+}
+
+impl Batches {
+    fn new(schema: SchemaRef) -> Self {
+        Self {
+            schema,
+            done: Vec::new(),
+            small: Vec::new(),
+            small_rows: 0,
+        }
+    }
+
+    fn push(&mut self, batch: RecordBatch) -> Result<()> {
+        if self.small.is_empty() && batch.num_rows() >= CHUNK_ROWS {
+            self.done.push(batch);
+            return Ok(());
+        }
+        self.small_rows += batch.num_rows();
+        self.small.push(batch);
+        if self.small_rows >= CHUNK_ROWS {
+            self.join()?;
+        }
+        Ok(())
+    }
+
+    fn join(&mut self) -> Result<()> {
+        let small = std::mem::take(&mut self.small);
+        self.small_rows = 0;
+        match small.len() {
+            0 => {}
+            1 => self.done.extend(small),
+            _ => self.done.push(concat_batches(&self.schema, &small)?),
+        }
+        Ok(())
+    }
+
+    fn finish(mut self) -> Result<Vec<RecordBatch>> {
+        self.join()?;
+        Ok(self.done)
     }
 }
 

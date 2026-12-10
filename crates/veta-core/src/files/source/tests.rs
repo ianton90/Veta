@@ -215,3 +215,19 @@ fn a_file_changed_since_is_not_read_again() {
     let err = again().unwrap_err();
     assert!(matches!(&err, Error::Invalid(i) if i.code == crate::error::ErrorCode::FileChanged));
 }
+
+#[test]
+fn small_chunks_are_joined_into_full_batches() {
+    let source = memory(&[]);
+    let mut batches = Batches::new(source.schema());
+    for len in [CHUNK_ROWS, 30_000, 30_000, 30_000, CHUNK_ROWS, 10] {
+        batches.push(memory(&[len]).read(0..len).unwrap()).unwrap();
+    }
+    let rows: Vec<usize> = batches
+        .finish()
+        .unwrap()
+        .iter()
+        .map(RecordBatch::num_rows)
+        .collect();
+    assert_eq!(rows, [CHUNK_ROWS, 90_000, CHUNK_ROWS, 10]);
+}
