@@ -2,7 +2,7 @@
 
 Versions follow [Semantic Versioning](https://semver.org): `MAJOR.MINOR.PATCH`.
 Each build also carries a build number (shown in About and `--version`).
-While the major version is 0, minor versions may change behaviour.
+Pre-releases (`-beta.N`) may still change behaviour before the release.
 
 ## 1.0.0-beta.1 — first release
 
@@ -26,7 +26,6 @@ corrections from trying the app.
   (the Rows tab inserts, deletes, keeps or removes any number of rows at
   the top, bottom or a row number),
   undo/redo, and Save/Save As that keep the file's writer settings.
-- Faster statistics (distinct counts, means) and CSV / JSON lines export.
 - Saving leaves the dictionary out of columns with too many distinct
   values to fit one: faster saves, slightly smaller files.
 - Writer settings (compression, encoding, dictionary, statistics, bloom
@@ -36,13 +35,15 @@ corrections from trying the app.
   sort), replace, fill, trim and case, split and merge columns, computed
   columns, keep/remove rows and columns. Steps can be saved and loaded as
   JSON recipes.
-- Column statistics pane (min and max only for numbers, dates, times and
-  durations).
+- Column statistics pane: counts, nulls, distinct values, min and max
+  (for numbers, dates, times and durations), mean, standard deviation,
+  median and quartiles, the most frequent values, text lengths, and a
+  histogram with a violin plot.
 - The steps pane lists the cells an edit-cells step changed (its arrow);
   a value that doesn't fit its column makes the cell flash red.
-- CSV and JSON import and export, with delimiter, quote, decimal and
-  encoding options; values that don't fit a column's type are kept in an
-  error column instead of being dropped.
+- CSV, JSON and JSON lines import and export, with delimiter, quote,
+  decimal and encoding options; values that don't fit a column's type are
+  kept in an error column instead of being dropped.
 - Nested types: structs, lists and maps, nested inside each other to any
   depth. The Nested tab flattens (Struct → Columns, List → Rows, All
   Levels → Columns) and nests (Columns → Struct, Rows → Lists by group);
@@ -97,4 +98,5 @@ corrections from trying the app.
   sorts and saves several times slower.
 
 **Known limits**
-- macOS packages must be built on a Mac and are unsigned.
+- macOS packages must be built on a Mac and are unsigned; Windows packages
+  are unsigned too, so SmartScreen may warn on first run.

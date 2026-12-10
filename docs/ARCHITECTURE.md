@@ -57,6 +57,7 @@ veta-core/src/
   profile.rs             timings of the parts of a pass (VETA_PROFILE=1)
   frame/                 DataFrame (sources, modes,
                          inspecting, row and column methods), Column,
+                         stats.rs (statistics methods),
                          write.rs (Parquet, CSV, JSON), history.rs (undo,
                          redo), steps.rs (list as Ops, edit, move,
                          remove steps), cells.rs (set), value.rs
@@ -78,6 +79,7 @@ veta-core/src/
                          step making columns from columns, row for row),
                          convert (cast, replace, format, fill value),
                          split, nested, shift, fill (down/up), cells,
+                         file.rs (metadata and writer settings),
                          formula.rs (apply_formula, filter)
   expr/                  expressions (#205): Expr (col, lit, all, any,
                          when), function.rs (the Function trait every
@@ -123,9 +125,9 @@ veta-core/src/
                          value and its children, at any depth), parse/
                          (text to values, nested edits), clipboard
 veta-core/tests/         integration tests through the public API: one
-                         file per area (frame, rows, columns, formula,
-                         history, lazy, stats), workflows, recipes, large
-                         files, import/export, edge files
+                         file per area (frame, rows, columns, edits,
+                         formula, history, lazy, stats), workflows,
+                         recipes, large files, import/export, edge files
 
 veta-gui/src/
   lib.rs                 module list; run()
@@ -163,7 +165,8 @@ veta-gui/src/
     text_cache.rs        grid text shaped once and placed by its top-left
                          corner, so every renderer clips it (decision 104)
   panes/                 formula bar, status bar, right-click menu,
-                         side_pane/ (steps, stats, file), functions.rs
+                         side_pane/ (steps, stats and plot.rs: histogram
+                         and violin plot, file), functions.rs
                          (the function library beside formula boxes;
                          functions/types.rs its Types tab),
                          preview.rs (a formula's values on rows in sight)
@@ -177,7 +180,8 @@ veta-gui/src/
   platform/              native file dialogs, single instance, system
                          language, icon font
   ribbon/                the ribbon: mod.rs (Actions, tabs, what is
-                         enabled, the shortcut tables), layout.rs (each tab's groups), view.rs
+                         enabled, the shortcut tables), layout.rs (each
+                         tab's groups), view.rs
   fonts.rs               installed fonts, interface font and size, text
                          widgets that use them
   i18n/                  translations: mod.rs (tag → language → text, tr),
@@ -187,11 +191,11 @@ veta-gui/translations/   translations_<locale>.json, one per language
 veta-gui/tests/          translations: every tag has a text, switching
 
 veta-cli/src/
+  main.rs                the binary (mimalloc, decision 46)
   lib.rs                 clap definitions, run(), execute()
   commands/              inspect, edit, meta, convert, apply; shared
                          helpers in mod.rs
   table.rs               text tables
-  names.rs               English names for steps (the core has none)
 veta-cli/tests/cli.rs    runs the real binary
 
 veta-fmt/src/lib.rs      display formatting both front ends share: sizes,
@@ -303,7 +307,9 @@ changed to fail on such values instead, in the same change (decision 102).
   reader per piece being read and shares the cores between them. The writer
   gathers each row group and encodes every column chunk as a task on a
   pool of threads, several row groups at once (up to 1/8 of the memory
-  budget), so few or uneven columns still use all cores.
+  budget), so few or uneven columns still use all cores. A row group also
+  ends when its rows pass a quarter of the budget, whatever row count the
+  writer settings allow (decision 120).
 
 ## Translations
 - Translation is the front end's job (decision 53): `veta-core` speaks
@@ -337,7 +343,7 @@ changed to fail on such values instead, in the same change (decision 102).
 - `WriterSettings` is read from the source file's footer (row group size,
   per-column compression/encoding, dictionary, statistics, page size,
   format version) and reused on save. New frames get defaults.
-- `ParallelWriter` (`files/writer.rs`) encodes column chunks on all cores.
+- `ParallelWriter` (`files/writer/`) encodes column chunks on all cores.
   It opens the file once the first row group is gathered and turns the
   dictionary off for plain columns whose distinct values there outgrow the
   dictionary page (parquet would drop it for plain values anyway).
@@ -355,16 +361,17 @@ changed to fail on such values instead, in the same change (decision 102).
 
 ```
 ┌──────────────────────────────────────────────────────────┐
-│ Ribbon: [Home] [Rows] [Columns] [Nested] [View]           │
+│ Ribbon: [Home] [Rows] [Columns] [Nested] [View]          │
 ├────────────────────────────────────────┬─────────────────┤
 │                                        │ Side pane:      │
 │   Data grid (virtualized)              │ Steps /         │
 │                                        │ Statistics /    │
 │                                        │ File            │
 ├────────────────────────────────────────┴─────────────────┤
-│ File tabs: [sales.parquet] [users.parquet] [+]            │
+│ File tabs: [sales.parquet] [users.parquet] [+]           │
 ├──────────────────────────────────────────────────────────┤
-│ Status bar: rows, columns, memory mode, selection, zoom   │
+│ Status bar: rows, columns, memory mode, selection,       │
+│ background reads and saves, zoom                         │
 └──────────────────────────────────────────────────────────┘
 ```
 
@@ -419,7 +426,7 @@ veta-cli meta list|get|set|remove <file> [key [value]] [-c COLUMN]
 veta-cli writer-settings <file> [--column C]... [--compression ...] [--level N]
           [--encoding ...] [--dictionary on|off] [--statistics none|chunk|page]
           [--bloom-filter on|off] [--row-group-rows N] [--format-version 1|2]
-veta-cli stats <file> [-c NAME]... [--json]
+veta-cli stats <file> [-c NAME]... [--json] [--top] [--lengths]
 veta-cli convert <in> <out> [--from F] [--format parquet|csv|json|ndjson]
           [--delimiter C] [--quote C|none] [--decimal C] [--no-header]
           [--encoding utf8|latin1|windows1252|utf16le|utf16be] [--date-format F]
@@ -428,7 +435,8 @@ veta-cli apply <recipe.json> <file>        # run steps saved from the GUI
 ```
 
 Rows and positions are numbered from 1, as in the GUI. Commands that modify
-write in place unless `-o FILE` is given.
+write in place unless `-o FILE` is given. Every command takes `--memory SIZE`
+(`4G`, `512M`, `25%`; half of RAM by default).
 The CLI runs on `DataFrame` (#221): it reads Parquet files lazily, adds the
 command's steps and writes the result (to a temporary file renamed over the
 original). `stats` gives exact statistics from `describe()` (count is of
@@ -487,6 +495,9 @@ script (#196): the design agreed in #197, the methods reviewed in #198.
   names: `expr::parse("IF([score] >= 5, \"pass\", \"fail\")", &schema)`
   gives an `Expr` that keeps its text, and `Expr::to_formula` writes any
   expression back (recipes and the GUI's formula box hold this text).
+  Columns go in brackets, `]]` standing for `]` (`expr::column_ref` writes
+  one, decision 119); `expr::syntax_tree` gives the parsed text for front
+  ends that read a formula back (the GUI's filter dialog).
 
 ```rust
 let df = veta_core::read_parquet("sales.parquet", false)?; // true: lazy
@@ -586,7 +597,9 @@ undoing is instant. With it off there are no undo entries.
 - `set(row, column, value)`: edits in a row are one step over the input of
   the first. They go into one append-only log; each frame sees it up to its
   version, so an edit adds one entry and undoing one goes back a version
-  (an edit after an undo copies the entries that frame sees). Past
+  (an edit after an undo copies the entries that frame sees). The log also
+  keeps the columns edited and the highest row, so checking a new edit
+  against the input doesn't go over the earlier ones (#281). Past
   `memory::cell_edits_limit()` (64 MiB) the edits are grouped into a
   snapshot of the edited columns, and their undo entries into one.
 - Disk: temp files may take half of what they take plus the free space on
@@ -615,9 +628,12 @@ struct that implements `Default`, always passed
 |---|---|
 | Reading and writing | `read_parquet(path, lazy)`, `read_csv(path, CsvOptions)`, `read_json(path)`, `DataFrame::new()`, `from_batches`; `write_parquet(path, &WriterSettings)` (`writer_settings()`: those of the file read), `write_csv(path, CsvExportOptions)`, `write_json`, `write_ndjson` |
 | Inspecting | `num_rows`, `num_columns`, `columns`, `column_types`, `schema`, `column(name or position)`, `value(row, column)`, `rows(range) -> RecordBatch`, `head(n)`, `tail(n)`, `collect`, `describe` |
-| Column steps | `keep_columns`, `drop_columns`, `rename([(from, to)])`, `move_column(name, at)`, `move_columns(names, at)`, `reorder_columns(names)`, `insert_column(name, type, at)`, `apply_formula(name, expr, Invalid)`, `cast(column, type, CastOptions)`, `fill_null(column, Fill::Value / Down / Up)`, `replace(column, find, with, ReplaceOptions { whole_cell, case_sensitive })`, `format_text`, `split`, `merge_columns`, `unnest`, `combine_columns(columns, name)`, `explode`, `implode`, `add_field`, `remove_field`, `shift(column, n)`, `shift_all(n)` |
+| Column steps | `keep_columns`, `drop_columns`, `rename([(from, to)])`, `move_column(name, at)`, `move_columns(names, at)`, `reorder_columns(names)`, `insert_column(name, type, at)`, `apply_formula(name, expr, Invalid)`, `cast(column, type, CastOptions)`, `fill_null(column, Fill::Value / Down / Up)`, `replace(column, find, with, ReplaceOptions { whole_cell, case_sensitive })`, `format_text`, `split`, `split_part`, `merge_columns`, `unnest`, `unnest_all`, `combine_columns(columns, name)`, `explode`, `implode`, `add_field`, `remove_field`, `shift(column, n)`, `shift_all(n)` |
 | Row steps | `filter(expr)`, `sort(keys, nulls_first)`, `slice(rows, columns)` (like `iloc`: rows and columns each `..`, a range or list, names or positions, or a mask), `keep_rows(rows)`, `sample(fraction, seed)`, `insert_rows(at, count)`, `drop_rows(rows)`, `set(row, column, value)`, `drop_nulls(columns)` (a row goes if any listed column is null; no columns means all), `unique(columns, Keep)`, `reverse`, `buffer` |
 | Column statistics | `len` (rows, nulls included), `count_values` (non-null), `count_nulls`, `n_unique`, `min`, `max`, `sum`, `mean`, `median`, `std(sample)`, `var(sample)`, `quantile(q, Interpolation)`, `mode`, `skew(sample)`, `kurtosis(sample)`; later `frequencies` (how often each value appears; also the input for histograms and violin plots) |
+| Cell edits from text | `set_text`, `paste(row, column, lines)`, `paste_fields` (into struct fields), `set_at(row, column, path, text)` (a value inside a struct, list or map), `insert_item`, `remove_item`, `set_key` |
+| File settings | `metadata`, `set_metadata(FileMetadata)`, `writer_settings`, `set_writer_settings(WriterSettings)` (both steps), `file_info`, `import_report` |
+| Modes, steps and history | `lazy`, `collect`, `read_into_memory`, `with_history`, `undo`, `redo`, `ops`, `edit_step`, `move_step`, `remove_step`, `broken_step`, `with_progress` |
 | Frame statistics | `describe`, `stats(columns, [Stat])` (several in one pass), `footer_stats(column)` (from the file's footer, no data read) |
 
 `sample(fraction, seed)` is a row step like `filter`: whether a row is kept

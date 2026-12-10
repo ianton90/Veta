@@ -14,9 +14,9 @@
     About and `--version`.
 - Every build also has a **build number**: `$VETA_BUILD_NUMBER` if set,
   otherwise the commit count of the checkout. It and the short commit hash
-  are shown next to the version, e.g. `1.0.0 (build 51, 341f5c6)`, and will
-  go into the Windows file version's fourth field and the macOS build
-  number once installers exist (#51).
+  are shown next to the version, e.g. `1.0.0 (build 51, 341f5c6)`; the
+  build number is also the Windows file version's fourth field
+  (`crates/veta/build.rs`) and the macOS bundle's `CFBundleVersion`.
 
 ## Branches
 
@@ -63,7 +63,7 @@ its tag, and the tag to a commit on one of these branches.
 
    | OS | Files |
    |---|---|
-   | Windows | `veta-X.Y.Z-windows-x64.exe` (installer), `veta-X.Y.Z-x86_64-pc-windows-gnu.zip` (portable) |
+   | Windows | `veta-X.Y.Z-windows-x64.exe` (installer), `veta-X.Y.Z-<target>.zip` (portable; `x86_64-pc-windows-msvc` from the release workflow, `-gnu` when built from Linux) |
    | Linux | `Veta-X.Y.Z-x86_64.AppImage`, `veta-X.Y.Z-x86_64-unknown-linux-gnu.tar.gz` |
    | macOS | `Veta-X.Y.Z-<arch>.dmg`, `veta-X.Y.Z-<arch>-apple-darwin.tar.gz` |
 
@@ -107,5 +107,7 @@ its tag, and the tag to a commit on one of these branches.
   `Info.plist` declares `.parquet` (`org.apache.parquet`), so Finder offers
   Veta for it; Finder sends files as Apple Events, which Veta doesn't read
   yet (#84).
+- **Flatpak**: the only Linux store package planned, for Flathub
+  (decision 113, #242); not built yet.
 - **Icon**: edit `packaging/icons/veta.svg`, then run
   `packaging/icons/render.sh` and commit the outputs.

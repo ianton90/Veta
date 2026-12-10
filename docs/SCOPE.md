@@ -7,9 +7,10 @@ interface that exposes the same editing capabilities.
 ## Goals
 
 ### Files
-- Open Parquet files of any size. Files that fit in the memory budget are
-  loaded entirely; larger files are paged (read on demand, row group by row
-  group). The budget defaults to half of RAM and is configurable.
+- Open Parquet files of any size. A file opens read as needed, so its
+  first rows show at once, and moves into memory in the background when it
+  fits the memory budget; larger files stay read on demand, in chunks within
+  row groups. The budget defaults to half of RAM and is configurable.
 - Multiple open files, each in its own tab. Tabs sit at the bottom of the
   window, like Excel sheets.
 - Save (in place) and Save As.
@@ -32,20 +33,25 @@ interface that exposes the same editing capabilities.
   reordered.
 - Changing a column's type (cast) is a transformation with explicit options
   (e.g. decimal separator `.` vs `,`, date formats, what to do on failure).
+- Computed columns and filters are Excel-like formulas over a library of
+  functions (math, text, dates, statistics, lists, structs).
 - Steps can be saved to a recipe file and replayed from the CLI.
 
 ### Analytics
 - A side pane with per-column statistics: count, null count, distinct count,
-  min, max, mean, standard deviation, to start. More will be added over time.
+  min, max, mean, standard deviation, median and quartiles, the most
+  frequent values, text lengths, a histogram and a violin plot.
 
 ### Nested types
-- Struct, list and map columns. Displayed read-only at first; editing later.
+- Struct, list and map columns, nested to any depth: shown and edited in
+  the grid, flattened into columns or rows and nested back.
 
 ### User interface
 - Ribbon with Home, Rows, Columns, Nested and View tabs (started from Power
   Query's; redesigned in #88). Copy, cut and paste with other apps.
 - Configurable themes: font, color scheme, light/dark mode. Themes are TOML
   files; a default light and dark theme ship with the app.
+- In English and Spanish; more languages are translation files.
 
 ### CLI
 - Two binaries: `veta` is the desktop app (`veta [FILE]...`); `veta-cli`
@@ -72,15 +78,24 @@ interface that exposes the same editing capabilities.
   - `iced` — GUI.
   - `clap` — CLI argument parsing.
   - `rfd` — native file dialogs.
-  - `serde` + `toml` — config, themes and recipe files.
+  - `serde` + `toml` — config and themes; `serde_json` — recipes and nested
+    values.
+  - `sysinfo` — RAM and free disk for the memory and disk budgets.
+  - `mimalloc` — the allocator of both binaries.
+  - `statrs` — distributions and special functions; `regex` — text
+    patterns in formulas.
+  - `uds_windows` — the single-instance socket on Windows;
+    `embed-resource` — the Windows icon and version info (build time).
   - Any new dependency must be justified in `docs/DECISIONS.md`.
-- Model–View–Controller architecture (see `ARCHITECTURE.md`).
+- A UI-free core library (`veta-core`) that both front ends, and other Rust
+  programs, use (see `ARCHITECTURE.md`).
 - License: Apache-2.0.
 
 ## Process
 - Work is tracked in GitHub issues: one parent issue per milestone, with
   sub-issues as tasks.
-- Development happens on the `dv` branch with direct pushes. `pr` is the
-  release branch.
-- No CI: `cargo fmt --check`, `cargo clippy -- -D warnings` and `cargo test`
-  are run locally before every push.
+- Development happens on the `dv` branch with direct pushes; `qa` holds
+  betas and `pr` releases (see `RELEASING.md`).
+- No CI on pushes: `cargo fmt --check`, `cargo clippy -- -D warnings` and
+  `cargo test` are run locally before every push. Release packages are built
+  by GitHub Actions on version tags.
