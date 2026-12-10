@@ -57,7 +57,7 @@ use arrow::record_batch::RecordBatch;
 use crate::error::{Result, invalid};
 use crate::frame::IntoValue;
 
-pub use formula::{column_ref, functions, parse};
+pub use formula::{Ast, Node as SyntaxNode, column_ref, functions, parse, syntax_tree};
 pub(crate) use function::{Carry, Eval, Function, Partial, Pass, Place, downcast};
 pub use nulls::When;
 pub(crate) use prune::{ColumnStats, Groups};

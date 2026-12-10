@@ -23,27 +23,33 @@ enum Token {
 /// A token and the character it starts at.
 type At<T> = (T, usize);
 
-/// A parsed formula.
+/// A parsed formula, before its names are looked up: what a front end
+/// reads back from formulas it wrote (the filter dialog's conditions).
 #[derive(Debug, Clone, PartialEq)]
-pub(super) enum Ast {
+pub enum Ast {
+    /// A column, by name.
     Column(String),
     Int(i64),
     Float(f64),
     Text(String),
     Bool(bool),
     Null,
+    /// `-x`
     Neg(Box<Node>),
+    /// `NOT x` or `not(x)`
     Not(Box<Node>),
+    /// An operator between two values, as the tree writes it: `+ - * / %
+    /// ^ & = <> < <= > >= AND OR` (`!=` is `<>`, `&&` is `AND`, …).
     Binary(&'static str, Box<Node>, Box<Node>),
     /// A function: its name as written, and its arguments.
     Call(String, Vec<Node>),
 }
 
-/// A node and the character it starts at.
+/// A node of a parsed formula and the character it starts at (from 0).
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct Node {
-    pub(super) ast: Ast,
-    pub(super) at: usize,
+pub struct Node {
+    pub ast: Ast,
+    pub at: usize,
 }
 
 fn lex(source: &str) -> Result<Vec<At<Token>>> {
@@ -332,7 +338,7 @@ impl Parser {
 }
 
 /// The syntax tree of `source`.
-pub(super) fn parse(source: &str) -> Result<Node> {
+pub fn parse(source: &str) -> Result<Node> {
     let tokens = lex(source)?;
     if tokens.is_empty() {
         return Err(invalid!(FormulaEmpty));

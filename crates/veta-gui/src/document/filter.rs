@@ -3,7 +3,7 @@
 //! formulas they write, to edit the step).
 
 use veta_core::arrow::datatypes::{DataType, Schema};
-use veta_core::expr::column_ref;
+use veta_core::expr::{Ast, SyntaxNode, column_ref, syntax_tree};
 use veta_core::values::is_text;
 
 /// Rows are kept when all (or any) conditions hold.
@@ -153,24 +153,33 @@ impl Filter {
     /// The filter a formula written by [`Self::formula`] holds, if it is
     /// one.
     pub(crate) fn from_formula(text: &str, schema: &Schema) -> Option<Self> {
-        let text = text.trim();
-        let excluded = text
-            .strip_prefix("NOT fill_null(")
-            .and_then(|t| t.strip_suffix(", FALSE)"));
-        let (inner, exclude) = match excluded {
-            Some(inner) if balanced(inner) => (inner, true),
-            _ => (text, false),
-        };
-        let (parts, match_all) = match split_top(inner, " AND ") {
-            parts if parts.len() > 1 => (parts, true),
-            parts => match split_top(inner, " OR ") {
-                any if any.len() > 1 => (any, false),
-                _ => (parts, true),
+        let tree = syntax_tree(text).ok()?;
+        let excluded = match &tree.ast {
+            Ast::Not(inner) => match &inner.ast {
+                Ast::Call(f, args) if f.eq_ignore_ascii_case("fill_null") => match &args[..] {
+                    [
+                        all,
+                        SyntaxNode {
+                            ast: Ast::Bool(false),
+                            ..
+                        },
+                    ] => Some(all),
+                    _ => None,
+                },
+                _ => None,
             },
+            _ => None,
         };
+        let (inner, exclude) = match excluded {
+            Some(all) => (all, true),
+            None => (&tree, false),
+        };
+        let match_all = !matches!(inner.ast, Ast::Binary("OR", ..));
+        let mut parts = Vec::new();
+        joined(inner, if match_all { "AND" } else { "OR" }, &mut parts);
         let conditions = parts
-            .iter()
-            .map(|p| condition(p.trim(), schema))
+            .into_iter()
+            .map(|p| condition(p, schema))
             .collect::<Option<Vec<_>>>()?;
         Some(Self {
             conditions,
@@ -180,56 +189,15 @@ impl Filter {
     }
 }
 
-/// Whether brackets, parentheses and quotes in `text` are closed.
-fn balanced(text: &str) -> bool {
-    let mut depth = 0i32;
-    let (mut quote, mut column) = (false, false);
-    for c in text.chars() {
-        match c {
-            '"' if !column => quote = !quote,
-            '[' if !quote => column = true,
-            ']' if !quote => column = false,
-            '(' if !quote && !column => depth += 1,
-            ')' if !quote && !column => {
-                depth -= 1;
-                if depth < 0 {
-                    return false;
-                }
-            }
-            _ => {}
+/// The parts of `node` joined by `op` (`AND` or `OR`), in order.
+fn joined<'a>(node: &'a SyntaxNode, op: &str, parts: &mut Vec<&'a SyntaxNode>) {
+    match &node.ast {
+        Ast::Binary(o, left, right) if *o == op => {
+            joined(left, op, parts);
+            joined(right, op, parts);
         }
+        _ => parts.push(node),
     }
-    depth == 0 && !quote && !column
-}
-
-/// `text` split at `separator` where it is outside brackets, parentheses
-/// and quotes.
-fn split_top<'a>(text: &'a str, separator: &str) -> Vec<&'a str> {
-    let mut parts = Vec::new();
-    let mut start = 0;
-    let mut depth = 0i32;
-    let (mut quote, mut column) = (false, false);
-    for (i, c) in text.char_indices() {
-        match c {
-            '"' if !column => quote = !quote,
-            '[' if !quote => column = true,
-            ']' if !quote => column = false,
-            '(' if !quote && !column => depth += 1,
-            ')' if !quote && !column => depth -= 1,
-            _ if depth == 0
-                && !quote
-                && !column
-                && i >= start
-                && text[i..].starts_with(separator) =>
-            {
-                parts.push(&text[start..i]);
-                start = i + separator.len();
-            }
-            _ => {}
-        }
-    }
-    parts.push(&text[start..]);
-    parts
 }
 
 /// How a condition reads its column.
@@ -243,54 +211,62 @@ enum Read {
     Json,
 }
 
-/// `[column]`, `lower([column])` or `to_json([column])` at the start of
-/// `text`: the column, how it is read, and the rest.
-fn column_at(text: &str) -> Option<(String, Read, &str)> {
-    let (text, read) = match (text.strip_prefix("lower("), text.strip_prefix("to_json(")) {
-        (Some(rest), _) => (rest, Read::Lower),
-        (_, Some(rest)) => (rest, Read::Json),
-        _ => (text, Read::Plain),
-    };
-    let mut chars = text.strip_prefix('[')?.char_indices().peekable();
-    // `]]` stands for `]` in the name.
-    let mut column = String::new();
-    let end = loop {
-        match chars.next()? {
-            (i, ']') if chars.peek().is_none_or(|(_, c)| *c != ']') => break i,
-            (_, ']') => {
-                chars.next();
-                column.push(']');
+/// `[column]`, `lower([column])` or `to_json([column])`: the column and how
+/// it is read.
+fn column_read(node: &SyntaxNode) -> Option<(String, Read)> {
+    match &node.ast {
+        Ast::Column(column) => Some((column.clone(), Read::Plain)),
+        Ast::Call(f, args) => {
+            let read = match f.to_ascii_lowercase().as_str() {
+                "lower" => Read::Lower,
+                "to_json" => Read::Json,
+                _ => return None,
+            };
+            match &args[..] {
+                [
+                    SyntaxNode {
+                        ast: Ast::Column(column),
+                        ..
+                    },
+                ] => Some((column.clone(), read)),
+                _ => None,
             }
-            (_, c) => column.push(c),
         }
-    };
-    let rest = &text[1 + end + 1..];
-    let rest = match read {
-        Read::Plain => rest,
-        _ => rest.strip_prefix(')')?,
-    };
-    Some((column, read, rest))
+        _ => None,
+    }
 }
 
-/// A whole text literal: its text.
-fn literal(text: &str) -> Option<String> {
-    let inner = text.trim().strip_prefix('"')?.strip_suffix('"')?;
-    let mut value = String::new();
-    let mut chars = inner.chars().peekable();
-    while let Some(c) = chars.next() {
-        if c == '"' {
-            // Quotes inside are doubled.
-            if chars.next() != Some('"') {
-                return None;
-            }
+/// A value compared with: text, or a number as text.
+fn literal(node: &SyntaxNode) -> Option<String> {
+    match &node.ast {
+        Ast::Text(text) => Some(text.clone()),
+        Ast::Int(n) => Some(n.to_string()),
+        Ast::Float(x) => Some(x.to_string()),
+        Ast::Neg(inner) if matches!(inner.ast, Ast::Int(_) | Ast::Float(_)) => {
+            Some(format!("-{}", literal(inner)?))
         }
-        value.push(c);
+        _ => None,
     }
-    Some(value)
+}
+
+/// The column of `is_null([column])`.
+fn null_test(node: &SyntaxNode) -> Option<String> {
+    match &node.ast {
+        Ast::Call(f, args) if f.eq_ignore_ascii_case("is_null") => match &args[..] {
+            [
+                SyntaxNode {
+                    ast: Ast::Column(column),
+                    ..
+                },
+            ] => Some(column.clone()),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// One condition as [`Condition::formula`] writes it.
-fn condition(text: &str, schema: &Schema) -> Option<Condition> {
+fn condition(node: &SyntaxNode, schema: &Schema) -> Option<Condition> {
     let make = |column: String, op, value: String, read: Read| {
         let text_column = column_type(schema, &column).is_some_and(is_text);
         let nested = column_type(schema, &column).is_some_and(DataType::is_nested);
@@ -308,52 +284,43 @@ fn condition(text: &str, schema: &Schema) -> Option<Condition> {
             value,
         })
     };
-    let nulls = |text: &str| -> Option<String> {
-        let (column, read, rest) = column_at(text.strip_prefix("is_null(")?)?;
-        (read == Read::Plain && rest == ")").then_some(column)
-    };
-    if let Some(inner) = text.strip_prefix("not(").and_then(|t| t.strip_suffix(')')) {
-        if let Some(column) = nulls(inner) {
-            return make(column, FilterOp::IsNotNull, String::new(), Read::Plain);
-        }
-        let c = condition(inner, schema)?;
-        return match c.op {
-            FilterOp::Contains => Some(Condition {
-                op: FilterOp::NotContains,
-                ..c
-            }),
-            _ => None,
-        };
-    }
-    if let Some(column) = nulls(text) {
+    if let Some(column) = null_test(node) {
         return make(column, FilterOp::IsNull, String::new(), Read::Plain);
     }
-    for (op, f) in TESTS {
-        if let Some(args) = text
-            .strip_prefix(f)
-            .and_then(|t| t.strip_prefix('('))
-            .and_then(|t| t.strip_suffix(')'))
-        {
-            let (column, read, rest) = column_at(args)?;
-            let value = literal(rest.strip_prefix(", ")?)?;
-            return make(column, op, value, read);
+    match &node.ast {
+        Ast::Not(inner) => {
+            if let Some(column) = null_test(inner) {
+                return make(column, FilterOp::IsNotNull, String::new(), Read::Plain);
+            }
+            let c = condition(inner, schema)?;
+            (c.op == FilterOp::Contains).then_some(Condition {
+                op: FilterOp::NotContains,
+                ..c
+            })
         }
+        Ast::Call(f, args) => {
+            let (op, _) = TESTS
+                .iter()
+                .find(|(_, name)| f.eq_ignore_ascii_case(name))?;
+            let [column, value] = &args[..] else {
+                return None;
+            };
+            let (column, read) = column_read(column)?;
+            let Ast::Text(value) = &value.ast else {
+                return None;
+            };
+            make(column, *op, value.clone(), read)
+        }
+        Ast::Binary(symbol, left, right) => {
+            let (op, _) = COMPARISONS.iter().find(|(_, s)| s == symbol)?;
+            let (column, read) = column_read(left)?;
+            if read == Read::Json {
+                return None;
+            }
+            make(column, *op, literal(right)?, read)
+        }
+        _ => None,
     }
-    let (column, read, rest) = column_at(text)?;
-    if read == Read::Json {
-        return None;
-    }
-    let rest = rest.strip_prefix(' ')?;
-    let (op, rest) = COMPARISONS.iter().find_map(|(op, symbol)| {
-        let rest = rest.strip_prefix(symbol)?.strip_prefix(' ')?;
-        Some((*op, rest))
-    })?;
-    let value = match literal(rest) {
-        Some(value) => value,
-        None if rest.trim().parse::<f64>().is_ok() => rest.trim().to_owned(),
-        None => return None,
-    };
-    make(column, op, value, read)
 }
 
 #[cfg(test)]

@@ -219,3 +219,23 @@ fn brackets_in_column_names_are_doubled() {
         "{error:?}"
     );
 }
+
+#[test]
+fn syntax_trees_without_a_schema() {
+    use crate::expr::{Ast, syntax_tree};
+    let tree = syntax_tree("not([a]]] != -2) && f(x)").unwrap();
+    let Ast::Binary("AND", left, right) = tree.ast else {
+        panic!("{tree:?}")
+    };
+    let Ast::Not(compare) = left.ast else {
+        panic!("{left:?}")
+    };
+    let Ast::Binary("<>", column, value) = compare.ast else {
+        panic!("{compare:?}")
+    };
+    assert_eq!(column.ast, Ast::Column("a]".into()));
+    assert!(matches!(value.ast, Ast::Neg(ref n) if n.ast == Ast::Int(2)));
+    assert!(matches!(right.ast, Ast::Call(ref f, ref args) if f == "f" && args.len() == 1));
+    assert_eq!(right.at, 20);
+    assert!(syntax_tree("[a").is_err());
+}

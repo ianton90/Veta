@@ -44,6 +44,7 @@ use crate::error::{Error, Result, invalid};
 
 pub use functions::functions;
 pub(super) use print::{boolean, call, infix, number, quoted};
+pub use syntax::{Ast, Node};
 
 /// `text` as an expression over the columns of `schema`. The expression
 /// keeps the text, as [`Expr::to_formula`] gives it back.
@@ -51,6 +52,12 @@ pub fn parse(text: &str, schema: &Schema) -> Result<Expr> {
     let node = syntax::parse(text)?;
     let expr = lower::lower(&node, schema)?;
     Ok(Expr(Kind::Formula(Arc::from(text.trim()), Arc::new(expr))))
+}
+
+/// The syntax tree of formula `text`, its names not yet looked up (no
+/// schema needed); errors as [`parse`] gives them for the syntax.
+pub fn syntax_tree(text: &str) -> Result<Node> {
+    syntax::parse(text)
 }
 
 /// A column as a formula refers to it: its name in brackets, with each `]`
