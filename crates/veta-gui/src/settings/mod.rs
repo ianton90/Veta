@@ -317,9 +317,13 @@ impl Draft {
                     false => (interface, &mut self.font_size),
                     true => (table_size, &mut self.table_font_size),
                 };
-                // From what is typed, or the default while it is empty or
-                // not a size.
-                let from = current.unwrap_or(self.theme_size);
+                // From the number typed, even out of range (100 then − gives
+                // 48); else, empty or not a number, from the default.
+                let typed = field.trim().replace(',', ".").parse::<f32>().ok();
+                let from = typed
+                    .filter(|n| n.is_finite())
+                    .or(current.ok())
+                    .unwrap_or(self.theme_size);
                 let size = (from.round() + by).clamp(MIN_FONT_SIZE, MAX_FONT_SIZE);
                 *field = size.to_string();
             }
@@ -836,10 +840,20 @@ mod tests {
         draft.update(SettingsMessage::FontSize("12".into()), &config);
         draft.update(step(true, -1.0), &config);
         assert_eq!(draft.table_font_size, "11");
-        // Within 6 to 48.
+        // Within 6 to 48, from the number typed even when out of range.
         draft.update(SettingsMessage::FontSize("48".into()), &config);
         draft.update(step(false, 1.0), &config);
         assert_eq!(draft.font_size, "48");
+        draft.update(SettingsMessage::FontSize("100".into()), &config);
+        draft.update(step(false, -1.0), &config);
+        assert_eq!(draft.font_size, "48");
+        draft.update(SettingsMessage::FontSize("5".into()), &config);
+        draft.update(step(false, 1.0), &config);
+        assert_eq!(draft.font_size, "6");
+        // Not a number: from the theme's size.
+        draft.update(SettingsMessage::FontSize("big".into()), &config);
+        draft.update(step(false, 1.0), &config);
+        assert_eq!(draft.font_size, (theme.font_size.round() + 1.0).to_string());
     }
 
     #[test]
