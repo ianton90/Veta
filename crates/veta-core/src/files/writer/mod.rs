@@ -8,6 +8,9 @@
 //! one column much slower than the rest; the finished chunks are appended
 //! to the file in order.
 //!
+//! A row group also ends when its rows pass a quarter of the memory budget
+//! (decision 120), whatever the row count allows.
+//!
 //! Dictionary encoding is left out of a column whose first row group has
 //! more distinct values than its dictionary page holds (#149): the column
 //! writer would build the dictionary and then drop it for plain values.
@@ -38,6 +41,8 @@ pub struct ParallelWriter<W: Write + Send> {
     file: File<W>,
     schema: SchemaRef,
     max_rows: usize,
+    /// Most bytes of rows gathered for one row group.
+    max_group_bytes: usize,
     pool: Pool,
     /// The rows of the row group being gathered, and their size in bytes.
     gathered: Vec<RecordBatch>,
@@ -85,6 +90,7 @@ impl<W: Write + Send> ParallelWriter<W> {
             file: File::Waiting(Some((out, props))),
             schema,
             max_rows,
+            max_group_bytes: crate::memory::budget() / 4,
             pool: Pool::spawn(threads.min(parquet_schema.num_columns()).max(1)),
             gathered: Vec::new(),
             rows: 0,
@@ -98,18 +104,23 @@ impl<W: Write + Send> ParallelWriter<W> {
     }
 
     /// Writes `batch` (with the writer's columns), starting new row groups
-    /// as they fill up. Returns once full row groups are queued for
-    /// encoding.
+    /// as they fill up (in rows or in bytes). Returns once full row groups
+    /// are queued for encoding.
     pub fn write(&mut self, batch: &RecordBatch) -> Result<()> {
-        let size = batch.get_array_memory_size();
+        let rows = batch.num_rows();
+        let row_bytes = batch.get_array_memory_size().div_ceil(rows.max(1)).max(1);
         let mut offset = 0;
-        while offset < batch.num_rows() {
-            let take = (self.max_rows - self.rows).min(batch.num_rows() - offset);
+        while offset < rows {
+            let room = self.max_group_bytes.saturating_sub(self.bytes) / row_bytes;
+            let take = (self.max_rows - self.rows)
+                .min(rows - offset)
+                .min(room.max(1));
             self.gathered.push(batch.slice(offset, take));
-            self.bytes += size * take / batch.num_rows();
+            self.bytes = self.bytes.saturating_add(row_bytes * take);
             self.rows += take;
             offset += take;
-            if self.rows >= self.max_rows {
+            let full = self.bytes.saturating_add(row_bytes) > self.max_group_bytes;
+            if self.rows >= self.max_rows || full {
                 self.flush()?;
             }
         }

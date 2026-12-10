@@ -92,6 +92,42 @@ fn writes_what_arrow_writer_writes() {
 }
 
 #[test]
+fn row_groups_end_past_their_share_of_memory() {
+    let dir = veta_testkit::TempDir::new();
+    let path = dir.join("p.parquet");
+    let schema = Arc::new(Schema::new(vec![Field::new("id", DataType::Int64, false)]));
+    let batch = RecordBatch::try_new(
+        schema.clone(),
+        vec![Arc::new(Int64Array::from_iter_values(0..1000))],
+    )
+    .unwrap();
+    let mut writer = ParallelWriter::new(
+        std::fs::File::create(&path).unwrap(),
+        schema,
+        WriterProperties::default(),
+    )
+    .unwrap();
+    // 300 rows' worth (#279).
+    writer.max_group_bytes = batch.get_array_memory_size().div_ceil(1000) * 300;
+    writer.write(&batch).unwrap();
+    writer.close().unwrap();
+    let builder =
+        ParquetRecordBatchReaderBuilder::try_new(std::fs::File::open(&path).unwrap()).unwrap();
+    let groups: Vec<i64> = builder
+        .metadata()
+        .row_groups()
+        .iter()
+        .map(|g| g.num_rows())
+        .collect();
+    assert_eq!(groups, [300, 300, 300, 100]);
+    let back: Vec<RecordBatch> = builder.build().unwrap().map(Result::unwrap).collect();
+    assert_eq!(
+        arrow::compute::concat_batches(&batch.schema(), &back).unwrap(),
+        batch
+    );
+}
+
+#[test]
 fn dictionaries_only_where_they_fit() {
     use arrow::array::Array;
     let unique = Int64Array::from_iter_values(0..1000);
